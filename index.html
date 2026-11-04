@@ -205,6 +205,21 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
 details.more summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--muted); }
 details.more[open] summary { margin-bottom: 10px; }
 
+/* Engine choice */
+.engine-set { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.engine-set legend { padding: 0; margin-bottom: 8px; }
+.engine { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.engine label {
+  position: relative; display: flex; flex-direction: column; gap: 3px; padding: 11px 12px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--field); cursor: pointer; font-weight: 400;
+}
+.engine input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+.engine label:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.engine label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.engine .name { font-weight: 600; font-size: 14.5px; }
+.engine .desc { font-size: 12.5px; line-height: 1.4; color: var(--muted); }
+.gemini-opts { display: flex; flex-direction: column; gap: 14px; }
+
 /* Progress */
 .progress { height: 6px; border-radius: 3px; background: var(--field); border: 1px solid var(--line); overflow: hidden; }
 .progress span { display: block; height: 100%; width: 0; background: var(--accent); transition: width .4s ease; }
@@ -309,26 +324,13 @@ footer { color: var(--muted); font-size: 13px; max-width: 70ch; display: flex; f
       <h1>Khmer Voice to Text</h1>
       <p class="km-sub" lang="km">បំប្លែងសំឡេងទៅជាអក្សរ</p>
     </div>
-    <p class="lede">Upload or record Khmer speech, get a timed transcript, check it against playback, then export subtitles as an .srt file.</p>
+    <p class="lede">Upload or record Khmer speech, get timed subtitles, check them against playback, and export an .srt file. Free, with no sign-up.</p>
   </header>
 
   <main class="grid">
     <section class="rail" aria-label="Setup">
       <div class="panel">
-        <div class="step-head"><span class="step">Step 1</span><h2>Gemini API key</h2></div>
-        <div class="field">
-          <label for="apiKey">API key</label>
-          <div class="key-row">
-            <input id="apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key">
-            <button class="btn small" id="showKey" type="button" aria-pressed="false">Show</button>
-          </div>
-        </div>
-        <label class="check"><input type="checkbox" id="rememberKey"> Remember the key on this device</label>
-        <p class="hint">Create a key in <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a>. It stays in this browser and is sent only to Google.</p>
-      </div>
-
-      <div class="panel">
-        <div class="step-head"><span class="step">Step 2</span><h2>Audio</h2></div>
+        <div class="step-head"><span class="step">Step 1</span><h2>Audio</h2></div>
         <div class="drop" id="drop">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 12h1.5M7 8.5v7M10.5 5v14M14 8v8M17.5 10v4M21 12h-.5"/></svg>
           <p class="drop-title">Drop an audio or video file</p>
@@ -349,7 +351,25 @@ footer { color: var(--muted); font-size: 13px; max-width: 70ch; display: flex; f
       </div>
 
       <div class="panel">
-        <div class="step-head"><span class="step">Step 3</span><h2>Transcribe</h2></div>
+        <div class="step-head"><span class="step">Step 2</span><h2>Transcribe</h2></div>
+        <fieldset class="engine-set">
+          <legend class="label">How to transcribe</legend>
+          <div class="engine">
+            <label><input type="radio" name="engine" value="local" checked><span class="name">Free</span><span class="desc">Runs on this device. No key or sign-up.</span></label>
+            <label><input type="radio" name="engine" value="gemini"><span class="name">Gemini</span><span class="desc">More accurate. Needs a Google API key.</span></label>
+          </div>
+        </fieldset>
+        <p class="hint" id="localNote">Khmer speech only. The first time, your browser downloads a speech model of about 300 MB and keeps it for next time. Your audio never leaves this device. Works best on a computer.</p>
+        <div class="gemini-opts" id="geminiOpts" hidden>
+        <div class="field">
+          <label for="apiKey">Gemini API key</label>
+          <div class="key-row">
+            <input id="apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key">
+            <button class="btn small" id="showKey" type="button" aria-pressed="false">Show</button>
+          </div>
+        </div>
+        <label class="check"><input type="checkbox" id="rememberKey"> Remember the key on this device</label>
+        <p class="hint">Create a key in <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a>. It stays in this browser, and your audio is sent only to Google.</p>
         <div class="field">
           <label for="lang">Spoken language</label>
           <select id="lang">
@@ -357,14 +377,6 @@ footer { color: var(--muted); font-size: 13px; max-width: 70ch; display: flex; f
             <option value="mix">Khmer mixed with English</option>
             <option value="en">English</option>
             <option value="auto">Detect automatically</option>
-          </select>
-        </div>
-        <div class="field">
-          <label for="cueLen">Subtitle length</label>
-          <select id="cueLen">
-            <option value="short">Short cues, up to 3 seconds</option>
-            <option value="medium" selected>Medium cues, up to 5 seconds</option>
-            <option value="long">Long cues, up to 8 seconds</option>
           </select>
         </div>
         <div class="field">
@@ -383,6 +395,15 @@ footer { color: var(--muted); font-size: 13px; max-width: 70ch; display: flex; f
             <input id="modelCustom" type="text" spellcheck="false" placeholder="Model ID from Google AI Studio" hidden>
           </div>
         </details>
+        </div>
+        <div class="field">
+          <label for="cueLen">Subtitle length</label>
+          <select id="cueLen">
+            <option value="short">Short cues, up to 3 seconds</option>
+            <option value="medium" selected>Medium cues, up to 5 seconds</option>
+            <option value="long">Long cues, up to 8 seconds</option>
+          </select>
+        </div>
         <button class="btn primary big" id="runBtn" type="button">Transcribe</button>
         <div class="progress" id="progress" hidden><span></span></div>
         <p class="status" id="status" role="status" aria-live="polite"></p>
@@ -478,7 +499,8 @@ footer { color: var(--muted); font-size: 13px; max-width: 70ch; display: flex; f
 
   <footer>
     <p>AI timestamps are close but not exact. Play each cue with ▶ and nudge it with the start and end buttons before you export.</p>
-    <p>Your audio goes straight from this page to Google's Gemini API using your own key. Subtitles are saved only in this browser.</p>
+    <p>In Free mode your audio stays on your device. In Gemini mode it goes straight from this page to Google using your own key. Subtitles are saved only in this browser.</p>
+    <p>Free mode uses the <a href="https://huggingface.co/sengtha/whisper-base-khmer" target="_blank" rel="noopener">whisper-base-khmer</a> model by sengtha (CC BY-SA 4.0, trained with DDD-Cambodia data), run with Transformers.js.</p>
   </footer>
 </div>
 
@@ -523,6 +545,8 @@ const TARGET_SR = 16000;          // speech models downsample to 16 kHz anyway
 const CHUNK_TARGET = 150;         // seconds per request; shorter clips give tighter timestamps
 const CONCURRENCY = 2;
 const API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models/';
+const LOCAL_MODEL = 'sengtha/whisper-base-khmer';
+const TJS_URL = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.1';
 const CUE_LEN = { short: { dur: 3, chars: 28 }, medium: { dur: 5, chars: 45 }, long: { dur: 8, chars: 70 } };
 
 const EXAMPLE = [
@@ -646,6 +670,81 @@ function planChunks(pcm, sr) {
   return chunks;
 }
 
+/* Find spoken phrases by loudness so each subtitle starts and ends at a real pause.
+   Returns [startSec, endSec] pairs no longer than maxDur. */
+function speechSegments(pcm, sr, maxDur) {
+  const FR = 0.02, hop = Math.max(1, Math.round(sr * FR)), nF = Math.floor(pcm.length / hop);
+  if (nF < 5) return [];
+  const db = new Float32Array(nF);
+  for (let f = 0; f < nF; f++) {
+    let e = 0;
+    for (let i = f * hop, end = i + hop; i < end; i++) e += pcm[i] * pcm[i];
+    db[f] = 10 * Math.log10(e / hop + 1e-10);
+  }
+  const sorted = Float32Array.from(db).sort();
+  const floor = sorted[Math.floor(nF * 0.1)], loud = sorted[Math.floor(nF * 0.95)];
+  if (loud - floor < 6 && loud < -45) return [];
+  const thr = Math.max(floor + 6, floor + (loud - floor) * 0.3, -60);
+  const sp = new Uint8Array(nF);
+  for (let f = 0; f < nF; f++) sp[f] = db[f] > thr ? 1 : 0;
+  // Bridge pauses shorter than 0.25 s, then drop blips shorter than 0.1 s.
+  const fill = (val, maxLen) => {
+    let f = 0;
+    while (f < nF) {
+      if (sp[f] === val) { f++; continue; }
+      let g = f; while (g < nF && sp[g] !== val) g++;
+      const inner = f > 0 && g < nF;
+      if (inner && g - f < maxLen) for (let k = f; k < g; k++) sp[k] = val;
+      f = g;
+    }
+  };
+  fill(1, Math.round(0.25 / FR));
+  fill(0, Math.round(0.1 / FR));
+  for (let f = 0, run = 0; f <= nF; f++) { // remove leading/trailing blips too
+    if (f < nF && sp[f]) { run++; continue; }
+    if (run && run < 0.1 / FR) for (let k = f - run; k < f; k++) sp[k] = 0;
+    run = 0;
+  }
+  const regions = [];
+  for (let f = 0; f < nF; f++) {
+    if (!sp[f]) continue;
+    let g = f; while (g < nF && sp[g]) g++;
+    regions.push([f, g]); f = g;
+  }
+  // Split phrases that run past the cue limit at their quietest moment.
+  const maxF = Math.round(maxDur / FR), pieces = [];
+  for (let [s, e] of regions) {
+    while (e - s > maxF) {
+      let cut = s + maxF, low = Infinity;
+      for (let f = s + Math.round(maxF * 0.5); f < s + maxF; f++) if (db[f] < low) { low = db[f]; cut = f; }
+      pieces.push([s, cut]); s = cut;
+    }
+    pieces.push([s, e]);
+  }
+  // Join neighbours separated by short pauses while they still fit in one cue.
+  const merged = [];
+  for (const p of pieces) {
+    const last = merged[merged.length - 1];
+    if (last && p[0] - last[1] < Math.round(0.6 / FR) && p[1] - last[0] <= maxF) last[1] = p[1];
+    else merged.push(p.slice());
+  }
+  const pad = Math.round(0.12 / FR), out = [];
+  merged.forEach((m, i) => {
+    const prevEnd = i ? merged[i - 1][1] : 0, nextStart = i < merged.length - 1 ? merged[i + 1][0] : nF;
+    const s = Math.max(prevEnd + ((m[0] - prevEnd) >> 1), m[0] - pad, 0);
+    const e = Math.min(m[1] + ((nextStart - m[1]) >> 1), m[1] + pad, nF);
+    if ((e - s) * FR >= 0.3) out.push([s * hop / sr, Math.min(pcm.length, e * hop) / sr]);
+  });
+  return out;
+}
+
+/* Tidy model output: collapse whitespace and the repeated-phrase loops small speech models fall into. */
+function cleanText(t) {
+  let s = String(t || '').replace(/\s+/g, ' ').trim();
+  s = s.replace(/(.{2,40}?)(?:\s*\1){3,}/g, '$1');
+  return /^[\s.,!?។៕-]*$/.test(s) ? '' : s;
+}
+
 function normalizeChunk(list, offset, dur) {
   const out = [];
   for (const c of list || []) {
@@ -721,9 +820,9 @@ function toBase64(buf) {
 function apiError(status, msg, model) {
   const m = msg || '';
   let text, fatal = false;
-  if (status === 400 && /api key|API_KEY/i.test(m)) { text = 'Google did not accept this API key. Copy it again from Google AI Studio and paste it in step 1.'; fatal = true; }
+  if (status === 400 && /api key|API_KEY/i.test(m)) { text = 'Google did not accept this API key. Copy it again from Google AI Studio and paste it again.'; fatal = true; }
   else if (status === 401 || status === 403) { text = 'This API key is not allowed to use the Gemini API. ' + m; fatal = true; }
-  else if (status === 404) { text = `Google could not find the model "${model}". Open Model in step 3 and pick another one.`; fatal = true; }
+  else if (status === 404) { text = `Google could not find the model "${model}". Open Model in step 2 and pick another one.`; fatal = true; }
   else if (status === 429) { text = 'Your Gemini rate limit or quota is used up for now. Wait a minute, then press Transcribe missing parts.'; }
   else if (status >= 500) { text = `Google's service had a problem (${status}). Try again in a moment.`; }
   else { text = 'Google rejected the request: ' + (m || 'error ' + status); fatal = status === 400; }
@@ -780,6 +879,103 @@ async function transcribeChunk(samples, sr, o, signal) {
   }
 }
 
+/* ---------- Free on-device engine (Transformers.js in a Web Worker) ---------- */
+// This function is turned into the worker's source; `pipeline` comes from the import added in front of it.
+function workerMain() {
+  let asr = null, device = null;
+  async function load(model, forceWasm) {
+    const devices = [];
+    if (!forceWasm && self.navigator && navigator.gpu) {
+      try { if (await navigator.gpu.requestAdapter()) devices.push('webgpu'); } catch (e) {}
+    }
+    devices.push('wasm');
+    let last;
+    for (const d of devices) {
+      try {
+        asr = await pipeline('automatic-speech-recognition', model, {
+          dtype: 'fp32', device: d,
+          progress_callback: p => { if (p.status === 'progress_total') self.postMessage({ type: 'progress', loaded: p.loaded, total: p.total }); }
+        });
+        device = d;
+        return;
+      } catch (e) { last = e; }
+    }
+    throw last;
+  }
+  async function run(audio) {
+    const out = await asr(audio, { language: 'km', task: 'transcribe' });
+    return (out && out.text) || '';
+  }
+  self.onmessage = async e => {
+    const m = e.data;
+    try {
+      if (m.type === 'load') {
+        if (!asr) await load(m.model, false);
+        self.postMessage({ type: 'ready', device });
+      } else if (m.type === 'run') {
+        let text;
+        try { text = await run(m.audio); }
+        catch (err) {
+          if (device !== 'webgpu') throw err;
+          try { if (asr && asr.dispose) await asr.dispose(); } catch (x) {}
+          asr = null;
+          await load(m.model, true); // the graphics card failed; fall back to the processor
+          self.postMessage({ type: 'device', device });
+          text = await run(m.audio);
+        }
+        self.postMessage({ type: 'result', id: m.id, text });
+      }
+    } catch (err) {
+      self.postMessage({ type: 'error', id: m.id, message: String((err && err.message) || err) });
+    }
+  };
+}
+function fatalErr(msg) { const e = new Error(msg); e.fatal = true; return e; }
+const Local = {
+  w: null, readyP: null, readyRes: null, readyRej: null, pend: new Map(), id: 0, device: '', onProgress: null,
+  ensure(onProgress) {
+    this.onProgress = onProgress;
+    if (this.readyP) return this.readyP;
+    if (location.protocol === 'file:') {
+      return Promise.reject(fatalErr('Free mode only works when the page is opened from its web address (for example davethesudo.github.io/khmer-voice-to-text), not as a file on your computer.'));
+    }
+    try {
+      const src = "import { pipeline } from '" + TJS_URL + "';\n(" + workerMain.toString() + ")();";
+      this.w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })), { type: 'module' });
+    } catch (e) {
+      return Promise.reject(fatalErr('This browser cannot run the free speech model. Use a recent Chrome, Edge or Firefox, or switch to Gemini.'));
+    }
+    this.readyP = new Promise((res, rej) => { this.readyRes = res; this.readyRej = rej; });
+    this.w.onmessage = e => this.msg(e.data);
+    this.w.onerror = e => {
+      if (e && e.preventDefault) e.preventDefault();
+      this.fail(fatalErr('The free speech model could not start. Check your internet connection and reload the page, or switch to Gemini.'));
+    };
+    this.w.postMessage({ type: 'load', model: LOCAL_MODEL });
+    return this.readyP;
+  },
+  msg(m) {
+    if (m.type === 'progress') { if (this.onProgress) this.onProgress(m); }
+    else if (m.type === 'ready') { this.device = m.device; this.readyRes(m.device); }
+    else if (m.type === 'device') this.device = m.device;
+    else if (m.type === 'result') { const p = this.pend.get(m.id); if (p) { this.pend.delete(m.id); p.res(m.text); } }
+    else if (m.type === 'error') {
+      if (m.id == null) this.fail(fatalErr('The free speech model could not be downloaded. Check your internet connection and try again. (' + m.message + ')'));
+      else { const p = this.pend.get(m.id); if (p) { this.pend.delete(m.id); p.rej(new Error(m.message)); } }
+    }
+  },
+  run(samples) {
+    const id = ++this.id;
+    return new Promise((res, rej) => {
+      this.pend.set(id, { res, rej });
+      this.w.postMessage({ type: 'run', id, model: LOCAL_MODEL, audio: samples }, [samples.buffer]);
+    });
+  },
+  fail(err) { if (this.readyRej) this.readyRej(err); for (const p of this.pend.values()) p.rej(err); this.reset(); },
+  abort() { this.fail(new DOMException('Stopped', 'AbortError')); },
+  reset() { if (this.w) this.w.terminate(); this.w = null; this.readyP = null; this.readyRes = this.readyRej = null; this.pend.clear(); }
+};
+
 /* ---------- Audio ---------- */
 async function decodeAudio(file) {
   const ab = await file.arrayBuffer();
@@ -811,6 +1007,7 @@ const el = {
   apiKey: $('apiKey'), showKey: $('showKey'), remember: $('rememberKey'),
   drop: $('drop'), fileInput: $('fileInput'), chooseBtn: $('chooseBtn'), recBtn: $('recBtn'), recLabel: $('recLabel'),
   fileInfo: $('fileInfo'), fileName: $('fileName'), fileDur: $('fileDur'), fileSub: $('fileSub'), saveRec: $('saveRec'),
+  localNote: $('localNote'), geminiOpts: $('geminiOpts'),
   lang: $('lang'), cueLen: $('cueLen'), context: $('context'), model: $('model'), modelCustom: $('modelCustom'),
   runBtn: $('runBtn'), progress: $('progress'), status: $('status'), runExtra: $('runExtra'), cancelBtn: $('cancelBtn'), retryBtn: $('retryBtn'),
   screen: $('screen'), media: $('media'), screenLabel: $('screenLabel'), subtitle: $('subtitle'),
@@ -860,12 +1057,20 @@ function loadSettings() {
   if (s.wrap != null) el.wrap.value = s.wrap;
   if (s.bom === false) el.bom.checked = false;
   el.modelCustom.hidden = el.model.value !== '__custom';
+  if (s.engine === 'gemini') document.querySelector('input[name="engine"][value="gemini"]').checked = true;
+  showEngine();
   const key = LS.get('kvt.key', '');
   if (key) { el.apiKey.value = key; el.remember.checked = true; }
 }
+const currentEngine = () => (document.querySelector('input[name="engine"]:checked') || {}).value || 'local';
+function showEngine() {
+  const g = currentEngine() === 'gemini';
+  el.geminiOpts.hidden = !g; el.localNote.hidden = g;
+}
+document.querySelectorAll('input[name="engine"]').forEach(r => r.addEventListener('change', () => { showEngine(); saveSettings(); }));
 function saveSettings() {
   LS.set('kvt.settings', {
-    lang: el.lang.value, cueLen: el.cueLen.value, context: el.context.value,
+    engine: currentEngine(), lang: el.lang.value, cueLen: el.cueLen.value, context: el.context.value,
     model: el.model.value, modelCustom: el.modelCustom.value, wrap: el.wrap.value, bom: el.bom.checked
   });
 }
@@ -961,12 +1166,12 @@ el.list.addEventListener('click', e => {
   const i = state.cues.indexOf(c), row = rows.get(c.id);
   switch (btn.dataset.act) {
     case 'play':
-      if (!state.hasMedia) { toast('Add the audio in step 2 to play cues.'); return; }
+      if (!state.hasMedia) { toast('Add the audio in step 1 to play cues.'); return; }
       media.currentTime = c.start; state.playUntil = c.end; media.play().catch(() => {});
       return;
     case 'setstart':
     case 'setend': {
-      if (!state.hasMedia) { toast('Add the audio in step 2 first.'); return; }
+      if (!state.hasMedia) { toast('Add the audio in step 1 first.'); return; }
       const key = btn.dataset.act === 'setstart' ? 'start' : 'end';
       c[key] = media.currentTime;
       row.querySelector(key === 'start' ? '.t-start' : '.t-end').value = fmtClock(c[key]);
@@ -1041,7 +1246,7 @@ function setPlayIcon(playing) {
   el.playBtn.setAttribute('aria-label', playing ? 'Pause' : 'Play');
 }
 el.playBtn.addEventListener('click', () => {
-  if (!state.hasMedia) { toast('Add audio in step 2 to play it here.'); return; }
+  if (!state.hasMedia) { toast('Add audio in step 1 to play it here.'); return; }
   if (media.paused) { state.playUntil = null; media.play().catch(() => {}); } else media.pause();
 });
 let raf = 0;
@@ -1174,12 +1379,11 @@ async function handleFile(file, fromRecording) {
     const { pcm, sr } = await decodeAudio(file);
     if (state.file !== file) return; // a newer file replaced this one
     state.pcm = pcm; state.sr = sr; state.duration = pcm.length / sr;
-    const parts = planChunks(pcm, sr).length;
     el.fileDur.textContent = fmtShort(state.duration);
-    el.fileSub.textContent = (file.size / 1048576).toFixed(1) + ' MB' + (parts > 1 ? ' · sent to Gemini in ' + parts + ' parts' : '');
+    el.fileSub.textContent = (file.size / 1048576).toFixed(1) + ' MB';
     el.wave.hidden = false; el.waveEmpty.hidden = true;
     sizeWave(); updatePlayhead(true);
-    setStatus('Ready. Press Transcribe when your key is in step 1.');
+    setStatus('Ready. Press Transcribe in step 2.');
   } catch (e) {
     if (state.file !== file) return;
     el.fileSub.textContent = '';
@@ -1245,66 +1449,124 @@ function setBusy(b) {
   el.progress.hidden = !b; el.runExtra.hidden = false; el.cancelBtn.hidden = !b;
   if (b) el.retryBtn.hidden = true;
 }
-function setProgress(done, total) {
+function setBar(fraction) {
   const bar = el.progress.firstElementChild;
-  el.progress.classList.toggle('indeterminate', total === 1);
-  bar.style.width = total === 1 ? '' : Math.round((done / total) * 100) + '%';
-  setStatus(total === 1 ? 'Listening to the audio… this usually takes under a minute.' : 'Transcribing… ' + done + ' of ' + total + ' parts done.');
+  const ind = fraction == null;
+  el.progress.classList.toggle('indeterminate', ind);
+  bar.style.width = ind ? '' : Math.round(Math.min(1, fraction) * 100) + '%';
+}
+function fmtLeft(sec) {
+  if (!isFinite(sec) || sec <= 0) return '';
+  if (sec < 60) return ' · under a minute left';
+  const m = Math.round(sec / 60);
+  return ' · about ' + m + (m === 1 ? ' minute' : ' minutes') + ' left';
 }
 function rebuildFromResults() {
   state.cues = state.results.filter(Boolean).flat().map(mk);
   renderCues();
 }
+let rebuildTimer = 0, lastRebuild = 0;
+function rebuildSoon() { // keep the list responsive when hundreds of cues stream in
+  const wait = 1200 - (Date.now() - lastRebuild);
+  clearTimeout(rebuildTimer);
+  if (wait <= 0) { lastRebuild = Date.now(); rebuildFromResults(); }
+  else rebuildTimer = setTimeout(() => { lastRebuild = Date.now(); rebuildFromResults(); }, wait);
+}
 const missingParts = () => state.results.map((r, i) => (r ? -1 : i)).filter(i => i >= 0);
 
 async function runTranscription(retry) {
+  const engine = retry ? state.engineUsed : currentEngine();
   const key = el.apiKey.value.trim();
-  if (!key) { setStatus('Paste your Gemini API key in step 1 first.', 'err'); el.apiKey.focus(); return; }
-  if (!state.pcm) { setStatus(state.file ? 'The audio is still loading or could not be read.' : 'Add an audio or video file, or record your voice, in step 2 first.', 'err'); return; }
+  if (!state.pcm) { setStatus(state.file ? 'The audio is still loading or could not be read.' : 'Add an audio or video file, or record your voice, in step 1 first.', 'err'); return; }
   const model = currentModel();
-  if (!model) { setStatus('Type a model ID under Model, or pick gemini-3.8-flash.', 'err'); return; }
+  if (engine === 'gemini') {
+    if (!key) { setStatus('Paste your Gemini API key first, or choose Free.', 'err'); el.apiKey.focus(); return; }
+    if (!model) { setStatus('Type a model ID under Model, or pick gemini-3.8-flash.', 'err'); return; }
+  }
   if (!retry) {
     if (!state.example && state.cues.length && !window.confirm('Replace your current subtitles with a new transcript?')) return;
-    state.chunks = planChunks(state.pcm, state.sr);
+    const len = CUE_LEN[el.cueLen.value] || CUE_LEN.medium, sr = state.sr;
+    state.chunks = engine === 'local'
+      ? speechSegments(state.pcm, sr, len.dur).map(([s, e]) => [Math.round(s * sr), Math.round(e * sr)])
+      : planChunks(state.pcm, sr);
     state.results = state.chunks.map(() => null);
+    state.engineUsed = engine;
+    if (!state.chunks.length) { state.cues = []; state.example = false; renderCues(); setStatus('No speech was found in this audio.', 'err'); return; }
   } else if (state.dirty && !window.confirm('Transcribing the missing parts rebuilds the list, so edits since the last run will be lost. Continue?')) return;
 
   const o = { key, model, lang: el.lang.value, cueLen: el.cueLen.value, context: el.context.value.trim() };
   const todo = missingParts();
   state.example = false; setBanner(''); el.banner.dataset.kind = '';
   state.cancelled = false;
-  let fatal = null, lastError = '', done = 0, ptr = 0;
+  let fatal = null, lastError = '', done = 0, ptr = 0, t0 = 0;
   const ac = new AbortController(); state.abort = ac;
-  setBusy(true); setProgress(0, todo.length); rebuildFromResults();
+  if (engine === 'local') ac.signal.addEventListener('abort', () => Local.abort(), { once: true });
+  setBusy(true); rebuildFromResults();
+
+  const total = todo.length;
+  const progressText = () => {
+    if (engine === 'gemini') {
+      setBar(total === 1 ? null : done / total);
+      return total === 1 ? 'Listening to the audio… this usually takes under a minute.' : 'Transcribing… ' + done + ' of ' + total + ' parts done.';
+    }
+    setBar(done / total);
+    const left = done >= 3 ? ((Date.now() - t0) / done) * (total - done) / 1000 : NaN;
+    return 'Transcribing on this device ' + (Local.device === 'webgpu' ? '(graphics card)' : '(processor)') + '… ' + done + ' of ' + total + ' lines' + fmtLeft(left);
+  };
+
+  if (engine === 'local') {
+    setBar(null);
+    setStatus('Loading the free Khmer speech model…');
+    try {
+      await Local.ensure(p => {
+        if (!p.total) return;
+        setBar(p.loaded / p.total);
+        setStatus('Downloading the speech model (first time only): ' + Math.round((p.loaded / p.total) * 100) + '% of ' + Math.round(p.total / 1048576) + ' MB');
+      });
+    } catch (e) {
+      if (!ac.signal.aborted) fatal = e.fatal ? e : fatalErr(e.message);
+    }
+  }
 
   const worker = async () => {
-    while (ptr < todo.length && !ac.signal.aborted) {
-      const idx = todo[ptr++], [a, b] = state.chunks[idx];
+    while (!fatal && ptr < todo.length && !ac.signal.aborted) {
+      const idx = todo[ptr++], [a, b] = state.chunks[idx], sr = state.sr;
       try {
-        const list = await transcribeChunk(state.pcm.subarray(a, b), state.sr, o, ac.signal);
-        state.results[idx] = normalizeChunk(list, a / state.sr, (b - a) / state.sr);
+        if (engine === 'local') {
+          const text = cleanText(await Local.run(state.pcm.slice(a, b)));
+          state.results[idx] = text ? [{ start: a / sr, end: b / sr, text }] : [];
+        } else {
+          const list = await transcribeChunk(state.pcm.subarray(a, b), sr, o, ac.signal);
+          state.results[idx] = normalizeChunk(list, a / sr, (b - a) / sr);
+        }
       } catch (e) {
         if (ac.signal.aborted) return;
         if (e.fatal) { fatal = e; ac.abort(); return; }
         lastError = e.message;
       }
       done++;
-      if (!ac.signal.aborted) { setProgress(done, todo.length); rebuildFromResults(); }
+      if (!ac.signal.aborted) { setStatus(progressText()); rebuildSoon(); }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, todo.length) }, worker));
+  if (!fatal && !ac.signal.aborted) {
+    t0 = Date.now();
+    setStatus(progressText());
+    await Promise.all(Array.from({ length: Math.min(engine === 'local' ? 1 : CONCURRENCY, total) }, worker));
+  }
 
+  clearTimeout(rebuildTimer);
   state.abort = null;
   setBusy(false);
   rebuildFromResults();
   state.dirty = false;
-  const miss = missingParts();
+  const miss = missingParts(), unit = engine === 'local' ? 'lines' : 'parts';
   el.retryBtn.hidden = miss.length === 0;
   el.runExtra.hidden = miss.length === 0;
   if (fatal) setStatus(fatal.message, 'err');
-  else if (state.cancelled) setStatus('Stopped. Kept ' + state.cues.length + ' cues from the finished parts.' + (miss.length ? ' ' + miss.length + ' parts still to do.' : ''));
-  else if (miss.length) setStatus(miss.length + ' of ' + state.chunks.length + ' parts did not finish. ' + lastError, 'err');
+  else if (state.cancelled) setStatus('Stopped. Kept ' + state.cues.length + ' cues so far.' + (miss.length ? ' ' + miss.length + ' ' + unit + ' still to do.' : ''));
+  else if (miss.length) setStatus(miss.length + ' of ' + state.chunks.length + ' ' + unit + ' did not finish. ' + lastError, 'err');
   else if (!state.cues.length) setStatus('No speech was found in this audio.', 'err');
+  else if (engine === 'local') setStatus('Done: ' + state.cues.length + ' cues. The free model makes more spelling mistakes than Gemini, so read through the text before you export.', 'done');
   else setStatus('Done: ' + state.cues.length + ' cues from ' + fmtShort(state.duration) + ' of audio. Play them to check the timing, then export.', 'done');
 }
 el.runBtn.addEventListener('click', () => runTranscription(false));
@@ -1367,7 +1629,7 @@ renderCues();
 setPlayIcon(false);
 
 // Expose pure helpers for testing in the console.
-window.KhmerVTT = { parseTime, fmtSrt, fmtClock, wrapText, buildSrt, parseSrt, planChunks, normalizeChunk, parseResponse, encodeWav, glen };
+window.KhmerVTT = { parseTime, fmtSrt, fmtClock, wrapText, buildSrt, parseSrt, planChunks, normalizeChunk, parseResponse, encodeWav, glen, speechSegments, cleanText };
 })();
 </script>
 </body>
