@@ -1,0 +1,1374 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Khmer Voice to Text</title>
+<meta name="description" content="Transcribe Khmer speech from audio or video into timed subtitles, edit them, and export an SRT file.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Kantumruy+Pro:wght@400;500;600;700&family=Koulen&display=swap">
+<style>
+/* Layout: a two-column subtitle workbench. Setup steps on the left; preview screen, waveform and cue editor on the right. Stacks to one column on phones. */
+:root {
+  --bg: #F1F3F8;
+  --surface: #FFFFFF;
+  --field: #F6F7FB;
+  --ink: #121729;
+  --muted: #5A6382;
+  --line: #D9DEEA;
+  --accent: #2340B8;
+  --accent-ink: #FFFFFF;
+  --accent-soft: #E4E9FB;
+  --rec: #CF2338;
+  --warn: #A9520B;
+  --ok: #1D7A4C;
+  --screen: #0A0D17;
+  --screen-ink: #9AA3BF;
+  --sub: #FFE35A;
+  --sub-box: rgba(0, 0, 0, .58);
+  --wave: #A4ACC4;
+  --wave-played: #2340B8;
+  --cue-band: rgba(35, 64, 184, .10);
+  --cue-band-active: rgba(35, 64, 184, .26);
+  --playhead: #121729;
+
+  --font-display: "Koulen", "Kantumruy Pro", "Noto Sans Khmer", Impact, sans-serif;
+  --font-body: "Kantumruy Pro", "Noto Sans Khmer", "Khmer OS System", "Khmer UI", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  --r: 10px;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0B0F1C;
+    --surface: #131A2D;
+    --field: #0F1526;
+    --ink: #E6EAF5;
+    --muted: #98A1BE;
+    --line: #262F4A;
+    --accent: #8EA4FF;
+    --accent-ink: #0B0F1C;
+    --accent-soft: #1C2550;
+    --rec: #FF5D6E;
+    --warn: #F0A55B;
+    --ok: #5FCB91;
+    --screen: #05070D;
+    --screen-ink: #8C95B2;
+    --sub: #FFE35A;
+    --sub-box: rgba(0, 0, 0, .6);
+    --wave: #4A5576;
+    --wave-played: #8EA4FF;
+    --cue-band: rgba(142, 164, 255, .12);
+    --cue-band-active: rgba(142, 164, 255, .30);
+    --playhead: #E6EAF5;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0B0F1C;
+  --surface: #131A2D;
+  --field: #0F1526;
+  --ink: #E6EAF5;
+  --muted: #98A1BE;
+  --line: #262F4A;
+  --accent: #8EA4FF;
+  --accent-ink: #0B0F1C;
+  --accent-soft: #1C2550;
+  --rec: #FF5D6E;
+  --warn: #F0A55B;
+  --ok: #5FCB91;
+  --screen: #05070D;
+  --screen-ink: #8C95B2;
+  --sub: #FFE35A;
+  --sub-box: rgba(0, 0, 0, .6);
+  --wave: #4A5576;
+  --wave-played: #8EA4FF;
+  --cue-band: rgba(142, 164, 255, .12);
+  --cue-band-active: rgba(142, 164, 255, .30);
+  --playhead: #E6EAF5;
+  color-scheme: dark;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+[hidden] { display: none !important; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 400 15px/1.55 var(--font-body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: max(22px, env(safe-area-inset-top, 0px)) max(36px, env(safe-area-inset-bottom, 0px));
+}
+a { color: var(--accent); text-underline-offset: 2px; }
+h1, h2 { margin: 0; text-wrap: balance; font-weight: 400; }
+p { margin: 0; }
+
+.wrap { max-width: 1240px; margin: 0 auto; display: flex; flex-direction: column; gap: 24px; }
+
+/* Header */
+.top {
+  display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between;
+  gap: 10px 32px; padding-bottom: 18px; border-bottom: 1px solid var(--line);
+}
+.brand { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.top h1 { font-family: var(--font-display); font-size: clamp(32px, 5.2vw, 52px); line-height: 1; letter-spacing: .01em; }
+.km-sub { font-family: var(--font-display); color: var(--accent); font-size: clamp(19px, 2.6vw, 25px); line-height: 1.5; }
+.lede { color: var(--muted); max-width: 46ch; }
+
+/* Grid */
+.grid { display: grid; grid-template-columns: minmax(0, 360px) minmax(0, 1fr); gap: 24px; align-items: start; }
+@media (max-width: 920px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+.rail, .work { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+
+.panel {
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r);
+  padding: 18px; display: flex; flex-direction: column; gap: 14px; min-width: 0;
+}
+.step-head { display: flex; align-items: baseline; gap: 10px; }
+.step { font: 500 11px/1 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+.panel h2 { font: 600 17px/1.3 var(--font-body); }
+.panel .section-title { font-family: var(--font-display); font-weight: 400; font-size: 24px; line-height: 1.1; letter-spacing: .01em; }
+
+/* Fields */
+.field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+label, .label { font-size: 13px; font-weight: 600; }
+.opt { font-weight: 400; color: var(--muted); }
+.hint { font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+input[type="text"], input[type="password"], input[type="number"], input:not([type]), select, textarea {
+  font: inherit; font-size: 14px; color: var(--ink); background: var(--field);
+  border: 1px solid var(--line); border-radius: 7px; padding: 9px 11px; width: 100%; min-width: 0;
+}
+textarea { resize: vertical; line-height: 1.6; }
+select { cursor: pointer; }
+input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible, .btn:focus-within, summary:focus-visible, canvas:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 1px;
+}
+.check { display: flex; align-items: center; gap: 8px; font-weight: 400; font-size: 13.5px; cursor: pointer; }
+.check input { width: 16px; height: 16px; accent-color: var(--accent); margin: 0; flex: none; }
+.key-row { display: flex; gap: 8px; }
+.key-row input { font-family: var(--font-mono); font-size: 13px; }
+
+/* Buttons */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  font: 600 14px/1.2 var(--font-body); color: var(--ink); background: var(--surface);
+  border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; cursor: pointer;
+  text-decoration: none; white-space: nowrap; transition: background .15s, border-color .15s;
+}
+.btn:hover { border-color: var(--muted); }
+.btn.small { padding: 7px 11px; font-size: 13px; }
+.btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.btn.primary:hover { filter: brightness(1.08); }
+.btn.big { padding: 13px 16px; font-size: 15px; width: 100%; }
+.btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }
+.btn.ghost:hover { color: var(--rec); border-color: transparent; }
+.btn:disabled { opacity: .5; cursor: not-allowed; filter: none; }
+.btn-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.btn.rec .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--rec); flex: none; }
+.btn.rec[aria-pressed="true"] { background: var(--rec); border-color: var(--rec); color: #fff; }
+.btn.rec[aria-pressed="true"] .dot { background: #fff; animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .35; } }
+
+.icon-btn {
+  width: 32px; height: 32px; display: inline-grid; place-items: center; flex: none;
+  border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--muted); cursor: pointer; padding: 0;
+}
+.icon-btn:hover { background: var(--field); color: var(--ink); border-color: var(--line); }
+.icon-btn.danger:hover { color: var(--rec); }
+.icon-btn svg { width: 16px; height: 16px; }
+.icon-btn.solid { width: 38px; height: 38px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); }
+.icon-btn.solid:hover { filter: brightness(1.08); background: var(--accent); color: var(--accent-ink); }
+.icon-btn.solid svg { width: 18px; height: 18px; }
+
+/* Drop zone */
+.drop {
+  border: 1.5px dashed var(--line); border-radius: var(--r); background: var(--field);
+  padding: 20px 16px; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center;
+  transition: border-color .15s, background .15s;
+}
+.drop.over { border-color: var(--accent); background: var(--accent-soft); }
+.drop svg { width: 30px; height: 30px; color: var(--accent); }
+.drop-title { font-weight: 600; }
+.drop .km { color: var(--muted); font-size: 13.5px; }
+.drop .btn-row { justify-content: center; margin-top: 8px; }
+.formats { font: 400 11px/1.4 var(--font-mono); color: var(--muted); letter-spacing: .02em; }
+
+.fileinfo { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: center; font-size: 13.5px; }
+.fileinfo .name { font-weight: 600; overflow-wrap: anywhere; }
+.fileinfo .dur { font: 500 13px/1.4 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--muted); }
+.fileinfo .sub { grid-column: 1 / -1; color: var(--muted); font-size: 12.5px; }
+
+details.more summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--muted); }
+details.more[open] summary { margin-bottom: 10px; }
+
+/* Progress */
+.progress { height: 6px; border-radius: 3px; background: var(--field); border: 1px solid var(--line); overflow: hidden; }
+.progress span { display: block; height: 100%; width: 0; background: var(--accent); transition: width .4s ease; }
+.progress.indeterminate span { width: 35%; animation: slide 1.4s ease-in-out infinite; }
+@keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+.status { font-size: 13.5px; color: var(--muted); min-height: 1.5em; }
+.status.err { color: var(--rec); }
+.status.done { color: var(--ok); }
+
+/* Stage */
+.stage { padding: 0; gap: 0; overflow: hidden; }
+.screen { position: relative; width: 100%; max-width: 100%; aspect-ratio: 16 / 9; background: var(--screen); overflow: hidden; }
+.screen.audio-only { aspect-ratio: 16 / 5; min-height: 150px; }
+.screen video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: transparent; }
+.screen-label {
+  position: absolute; top: 12px; left: 14px; right: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: 500 11px/1.3 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--screen-ink);
+}
+.subtitle {
+  position: absolute; left: 50%; bottom: 9%; transform: translateX(-50%); width: max-content; max-width: 90%;
+  text-align: center; white-space: pre-line; font: 600 clamp(15px, 2.3vw, 24px)/1.55 var(--font-body);
+  color: var(--sub); background: var(--sub-box); padding: .12em .55em; border-radius: 4px;
+}
+.transport { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-top: 1px solid var(--line); flex-wrap: wrap; }
+.time { font: 500 13px/1 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--muted); }
+.time b { color: var(--ink); font-weight: 500; }
+.spacer { flex: 1; }
+.speed { display: flex; align-items: center; gap: 8px; font-weight: 400; color: var(--muted); }
+.speed select { width: auto; padding: 5px 8px; font-size: 13px; }
+.wave { display: block; width: 100%; height: 76px; border-top: 1px solid var(--line); cursor: pointer; touch-action: none; }
+.wave-empty { padding: 14px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); text-align: center; }
+
+/* Cues */
+.cues { padding: 0; gap: 0; }
+.cues-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 16px 18px; border-bottom: 1px solid var(--line); }
+.cues-head .ttl { display: flex; align-items: baseline; gap: 10px; }
+.count { font: 500 12px/1 var(--font-mono); color: var(--muted); font-variant-numeric: tabular-nums; }
+.banner { margin: 14px 18px 4px; padding: 10px 12px; border-radius: 8px; background: var(--accent-soft); font-size: 13.5px; }
+.cue-list { list-style: none; margin: 0; padding: 0; }
+.cue {
+  display: grid; grid-template-columns: 30px 118px minmax(0, 1fr); gap: 8px 14px;
+  padding: 12px 18px; border-bottom: 1px solid var(--line); align-items: start; transition: background .15s;
+}
+.cue.active { background: var(--accent-soft); }
+.idx { font: 500 12px/1 var(--font-mono); color: var(--muted); padding-top: 11px; font-variant-numeric: tabular-nums; }
+.cue.active .idx { color: var(--accent); }
+.times { display: grid; gap: 6px; }
+.times input { font: 500 12.5px/1.2 var(--font-mono); font-variant-numeric: tabular-nums; padding: 7px 8px; }
+.times input.invalid, .cue.bad .times input { border-color: var(--warn); color: var(--warn); }
+.text-col { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.text-col textarea { font-size: 16.5px; line-height: 1.75; padding: 6px 10px; min-height: 44px; field-sizing: content; resize: none; overflow: hidden; }
+.row-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.meta { font: 400 11.5px/1.3 var(--font-mono); color: var(--muted); font-variant-numeric: tabular-nums; }
+.cue.bad .meta { color: var(--warn); }
+.actions { display: flex; gap: 2px; }
+.empty { padding: 28px 18px; text-align: center; color: var(--muted); font-size: 14px; }
+.cues-foot { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 18px; }
+.cue-list[inert] { opacity: .6; }
+@media (max-width: 560px) {
+  .cue { grid-template-columns: 22px minmax(0, 1fr); padding: 12px 14px; }
+  .times { grid-template-columns: 1fr 1fr; }
+  .idx { padding-top: 10px; }
+  .text-col { grid-column: 1 / -1; }
+  .cues-head, .cues-foot { padding-inline: 14px; }
+  .banner { margin-inline: 14px; }
+}
+
+/* Export */
+.export-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+.suffix { display: flex; align-items: center; border: 1px solid var(--line); border-radius: 7px; background: var(--field); }
+.suffix input { border: 0; background: transparent; }
+.suffix input:focus-visible { outline: none; }
+.suffix:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+.suffix span { padding-right: 11px; color: var(--muted); font: 500 13px/1 var(--font-mono); }
+.srt-preview summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--muted); }
+.srt-preview pre {
+  margin: 10px 0 0; max-height: 280px; overflow: auto; padding: 12px 14px; border-radius: 8px;
+  background: var(--field); border: 1px solid var(--line); font: 400 12.5px/1.65 var(--font-mono); white-space: pre;
+}
+.srt-preview pre .k { font-family: var(--font-body); }
+
+footer { color: var(--muted); font-size: 13px; max-width: 70ch; display: flex; flex-direction: column; gap: 4px; }
+
+/* Toast */
+.toast {
+  position: fixed; left: 50%; transform: translateX(-50%); z-index: 20;
+  bottom: calc(18px + env(safe-area-inset-bottom, 0px)); max-width: calc(100% - 32px);
+  display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 16px; border-radius: 10px;
+  background: var(--ink); color: var(--bg); font-size: 14px; box-shadow: 0 8px 28px rgba(0, 0, 0, .25);
+}
+.toast .btn { background: transparent; color: var(--bg); border-color: var(--muted); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="brand">
+      <h1>Khmer Voice to Text</h1>
+      <p class="km-sub" lang="km">បំប្លែងសំឡេងទៅជាអក្សរ</p>
+    </div>
+    <p class="lede">Upload or record Khmer speech, get a timed transcript, check it against playback, then export subtitles as an .srt file.</p>
+  </header>
+
+  <main class="grid">
+    <section class="rail" aria-label="Setup">
+      <div class="panel">
+        <div class="step-head"><span class="step">Step 1</span><h2>Gemini API key</h2></div>
+        <div class="field">
+          <label for="apiKey">API key</label>
+          <div class="key-row">
+            <input id="apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key">
+            <button class="btn small" id="showKey" type="button" aria-pressed="false">Show</button>
+          </div>
+        </div>
+        <label class="check"><input type="checkbox" id="rememberKey"> Remember the key on this device</label>
+        <p class="hint">Create a key in <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a>. It stays in this browser and is sent only to Google.</p>
+      </div>
+
+      <div class="panel">
+        <div class="step-head"><span class="step">Step 2</span><h2>Audio</h2></div>
+        <div class="drop" id="drop">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 12h1.5M7 8.5v7M10.5 5v14M14 8v8M17.5 10v4M21 12h-.5"/></svg>
+          <p class="drop-title">Drop an audio or video file</p>
+          <p class="km" lang="km">ទម្លាក់ឯកសារសំឡេង ឬវីដេអូនៅទីនេះ</p>
+          <div class="btn-row">
+            <label class="btn" for="fileInput" id="chooseBtn">Choose file</label>
+            <button class="btn rec" id="recBtn" type="button" aria-pressed="false"><span class="dot"></span><span id="recLabel">Record</span></button>
+          </div>
+          <p class="formats">MP3 · WAV · M4A · OGG · MP4 · MOV · WEBM</p>
+          <input type="file" id="fileInput" accept="audio/*,video/*,.mp3,.wav,.m4a,.aac,.ogg,.opus,.flac,.webm,.mp4,.mov,.m4v,.mkv" hidden>
+        </div>
+        <div class="fileinfo" id="fileInfo" hidden>
+          <span class="name" id="fileName"></span>
+          <span class="dur" id="fileDur"></span>
+          <span class="sub" id="fileSub"></span>
+        </div>
+        <button class="btn small" id="saveRec" type="button" hidden>Save recording</button>
+      </div>
+
+      <div class="panel">
+        <div class="step-head"><span class="step">Step 3</span><h2>Transcribe</h2></div>
+        <div class="field">
+          <label for="lang">Spoken language</label>
+          <select id="lang">
+            <option value="km">Khmer</option>
+            <option value="mix">Khmer mixed with English</option>
+            <option value="en">English</option>
+            <option value="auto">Detect automatically</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="cueLen">Subtitle length</label>
+          <select id="cueLen">
+            <option value="short">Short cues, up to 3 seconds</option>
+            <option value="medium" selected>Medium cues, up to 5 seconds</option>
+            <option value="long">Long cues, up to 8 seconds</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="context">Names and terms <span class="opt">optional</span></label>
+          <textarea id="context" rows="2" lang="km" placeholder="UNICEF, ភ្នំពេញ, The Switch"></textarea>
+          <p class="hint">Helps spell people, places and project names the way you want them.</p>
+        </div>
+        <details class="more">
+          <summary>Model</summary>
+          <div class="field">
+            <label for="model">Gemini model</label>
+            <select id="model">
+              <option value="gemini-3.8-flash">gemini-3.8-flash</option>
+              <option value="__custom">Another model…</option>
+            </select>
+            <input id="modelCustom" type="text" spellcheck="false" placeholder="Model ID from Google AI Studio" hidden>
+          </div>
+        </details>
+        <button class="btn primary big" id="runBtn" type="button">Transcribe</button>
+        <div class="progress" id="progress" hidden><span></span></div>
+        <p class="status" id="status" role="status" aria-live="polite"></p>
+        <div class="btn-row" id="runExtra" hidden>
+          <button class="btn small" id="cancelBtn" type="button">Stop</button>
+          <button class="btn small" id="retryBtn" type="button" hidden>Transcribe missing parts</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="work" aria-label="Subtitles">
+      <div class="panel stage">
+        <div class="screen audio-only" id="screen">
+          <video id="media" playsinline preload="auto"></video>
+          <span class="screen-label" id="screenLabel">Example preview</span>
+          <p class="subtitle" id="subtitle" lang="km" hidden></p>
+        </div>
+        <div class="transport">
+          <button class="icon-btn solid" id="playBtn" type="button" aria-label="Play">
+            <svg id="icoPlay" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.2v9.6l7.6-4.8z" fill="currentColor"/></svg>
+            <svg id="icoPause" viewBox="0 0 16 16" aria-hidden="true" hidden><path d="M5 3.5v9M11 3.5v9" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" fill="none"/></svg>
+          </button>
+          <span class="time" id="timeEl"><b>0:00</b> / 0:00</span>
+          <span class="spacer"></span>
+          <label class="speed" for="speed">Speed
+            <select id="speed">
+              <option value="0.5">0.5×</option>
+              <option value="0.75">0.75×</option>
+              <option value="1" selected>1×</option>
+              <option value="1.25">1.25×</option>
+              <option value="1.5">1.5×</option>
+            </select>
+          </label>
+        </div>
+        <canvas id="wave" class="wave" tabindex="0" aria-label="Waveform with subtitle cues. Click to jump to a time; left and right arrow keys step two seconds." hidden></canvas>
+        <p class="wave-empty" id="waveEmpty">The waveform and cue timeline appear here after you add audio.</p>
+      </div>
+
+      <div class="panel cues">
+        <div class="cues-head">
+          <div class="ttl"><h2 class="section-title">Subtitles</h2><span class="count" id="count"></span></div>
+          <div class="btn-row">
+            <button class="btn small" id="sortBtn" type="button" hidden>Sort by time</button>
+            <label class="btn small" for="srtInput" id="openSrtBtn">Open .srt</label>
+            <input type="file" id="srtInput" accept=".srt,.vtt,text/plain" hidden>
+          </div>
+        </div>
+        <p class="banner" id="banner"></p>
+        <ol class="cue-list" id="cueList"></ol>
+        <p class="empty" id="emptyCues" hidden>No subtitles yet. Transcribe your audio, open an .srt file, or add a cue by hand.</p>
+        <div class="cues-foot">
+          <button class="btn small" id="addBtn" type="button">
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
+            Add cue
+          </button>
+          <button class="btn small ghost" id="clearBtn" type="button">Clear all</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2 class="section-title">Export</h2>
+        <div class="export-grid">
+          <div class="field">
+            <label for="fileBase">File name</label>
+            <div class="suffix"><input id="fileBase" type="text" spellcheck="false" value="khmer-subtitles"><span>.srt</span></div>
+          </div>
+          <div class="field">
+            <label for="wrap">Lines per cue</label>
+            <select id="wrap">
+              <option value="0">Always one line</option>
+              <option value="32">Two lines when over 32 characters</option>
+              <option value="42">Two lines when over 42 characters</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="offset">Shift all times (seconds)</label>
+            <input id="offset" type="number" step="0.1" value="0">
+          </div>
+        </div>
+        <label class="check"><input type="checkbox" id="bom" checked> Add a UTF-8 marker so Windows players show Khmer correctly</label>
+        <div class="btn-row">
+          <button class="btn primary" id="dlSrt" type="button">Download .srt</button>
+          <button class="btn" id="dlTxt" type="button">Download .txt</button>
+          <button class="btn" id="copySrt" type="button">Copy SRT</button>
+        </div>
+        <details class="srt-preview" id="srtPreview">
+          <summary>Preview the SRT file</summary>
+          <pre id="srtText"></pre>
+        </details>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <p>AI timestamps are close but not exact. Play each cue with ▶ and nudge it with the start and end buttons before you export.</p>
+    <p>Your audio goes straight from this page to Google's Gemini API using your own key. Subtitles are saved only in this browser.</p>
+  </footer>
+</div>
+
+<div class="toast" id="toast" role="status" hidden><span id="toastMsg"></span><button class="btn small" id="toastUndo" type="button" hidden>Undo</button></div>
+
+<template id="cueTpl">
+  <li class="cue">
+    <span class="idx"></span>
+    <div class="times">
+      <input class="t-start" type="text" spellcheck="false" aria-label="Start time">
+      <input class="t-end" type="text" spellcheck="false" aria-label="End time">
+    </div>
+    <div class="text-col">
+      <textarea class="text" rows="1" lang="km" aria-label="Subtitle text"></textarea>
+      <div class="row-foot">
+        <span class="meta"></span>
+        <div class="actions">
+          <button class="icon-btn" type="button" data-act="play" title="Play this cue" aria-label="Play this cue"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.2v9.6l7.6-4.8z" fill="currentColor"/></svg></button>
+          <button class="icon-btn" type="button" data-act="setstart" title="Set start to the playhead" aria-label="Set start to the playhead"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 3H4v10h2.5"/><circle cx="10.5" cy="8" r="1.7" fill="currentColor" stroke="none"/></svg></button>
+          <button class="icon-btn" type="button" data-act="setend" title="Set end to the playhead" aria-label="Set end to the playhead"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 3H12v10H9.5"/><circle cx="5.5" cy="8" r="1.7" fill="currentColor" stroke="none"/></svg></button>
+          <button class="icon-btn" type="button" data-act="merge" title="Merge with the next cue" aria-label="Merge with the next cue"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 3l4 5 4-5M8 8v5"/></svg></button>
+          <button class="icon-btn danger" type="button" data-act="del" title="Delete this cue" aria-label="Delete this cue"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.8 4.5l.6 8.5h5.2l.6-8.5"/></svg></button>
+        </div>
+      </div>
+    </div>
+  </li>
+</template>
+
+<script>
+(() => {
+'use strict';
+
+/* ---------- Storage (safe) ---------- */
+const LS = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
+  del(k) { try { localStorage.removeItem(k); } catch (e) {} }
+};
+
+/* ---------- Constants ---------- */
+const TARGET_SR = 16000;          // speech models downsample to 16 kHz anyway
+const CHUNK_TARGET = 150;         // seconds per request; shorter clips give tighter timestamps
+const CONCURRENCY = 2;
+const API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models/';
+const CUE_LEN = { short: { dur: 3, chars: 28 }, medium: { dur: 5, chars: 45 }, long: { dur: 8, chars: 70 } };
+
+const EXAMPLE = [
+  { start: 0.6,  end: 4.2,  text: 'សួស្តី! សូមស្វាគមន៍មកកាន់កម្មវិធីរបស់យើងថ្ងៃនេះ។' },
+  { start: 4.5,  end: 8.1,  text: 'ថ្ងៃនេះ យើងនឹងនិយាយអំពីការប្រែប្រួលអាកាសធាតុ។' },
+  { start: 8.4,  end: 12.9, text: 'វាប៉ះពាល់ដល់ជីវភាពរបស់កសិករនៅទូទាំងប្រទេសកម្ពុជា។' },
+  { start: 13.3, end: 15.6, text: 'សូមអរគុណសម្រាប់ការទស្សនា។' }
+];
+
+/* ---------- Pure helpers ---------- */
+const pad = (n, w = 2) => String(n).padStart(w, '0');
+function splitTime(sec) {
+  let ms = Math.round(Math.max(0, sec || 0) * 1000);
+  const h = Math.floor(ms / 3600000); ms -= h * 3600000;
+  const m = Math.floor(ms / 60000); ms -= m * 60000;
+  const s = Math.floor(ms / 1000); ms -= s * 1000;
+  return { h, m, s, ms };
+}
+function fmtClock(sec) { const t = splitTime(sec); const core = pad(t.m) + ':' + pad(t.s) + '.' + pad(t.ms, 3); return t.h ? t.h + ':' + core : core; }
+function fmtSrt(sec) { const t = splitTime(sec); return pad(t.h) + ':' + pad(t.m) + ':' + pad(t.s) + ',' + pad(t.ms, 3); }
+function fmtShort(sec) { const t = splitTime(Math.floor(sec || 0)); return (t.h ? t.h + ':' + pad(t.m) : String(t.m)) + ':' + pad(t.s); }
+function parseTime(v) {
+  if (typeof v === 'number') return isFinite(v) ? v : NaN;
+  if (v == null) return NaN;
+  const s = String(v).trim()
+    .replace(/[០-៩]/g, d => String(d.charCodeAt(0) - 0x17E0)) // Khmer digits ០-៩
+    .replace(/,(\d{1,3})$/, '.$1').replace(/s$/i, '');
+  if (/^\d+(\.\d+)?$/.test(s)) return parseFloat(s);
+  const m = s.match(/^(?:(\d+):)?(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?$/);
+  if (!m) return NaN;
+  const h = m[1] ? +m[1] : 0, mi = +m[2], se = +m[3], ms = m[4] ? +m[4].padEnd(3, '0') : 0;
+  return h * 3600 + mi * 60 + se + ms / 1000;
+}
+
+const hasSeg = typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function';
+const segG = hasSeg ? new Intl.Segmenter('km', { granularity: 'grapheme' }) : null;
+const segW = hasSeg ? new Intl.Segmenter('km', { granularity: 'word' }) : null;
+function glen(s) { if (!s) return 0; if (!segG) return Array.from(s).length; let n = 0; for (const _ of segG.segment(s)) n++; return n; }
+
+/* Break a long cue into two balanced lines at a word boundary (Khmer has no spaces between words). */
+function wrapText(text, max) {
+  const t = String(text).replace(/\s*\n\s*/g, ' ').trim();
+  if (!max || glen(t) <= max) return t;
+  const pieces = segW ? Array.from(segW.segment(t), x => x.segment) : t.split(/(\s+)/);
+  const total = glen(t);
+  let acc = '', best = -1, bestScore = Infinity;
+  for (let i = 0; i < pieces.length - 1; i++) {
+    acc += pieces[i];
+    if (/^[\s។៕!?,.:;)\]»”'"%]/.test(pieces[i + 1]) && !/^\s/.test(pieces[i + 1])) continue;
+    const score = Math.abs(glen(acc) - total / 2) - (/\s$/.test(acc) || /^\s/.test(pieces[i + 1]) ? 4 : 0);
+    if (score < bestScore) { bestScore = score; best = acc.length; }
+  }
+  if (best <= 0 || best >= t.length) return t;
+  return t.slice(0, best).trimEnd() + '\n' + t.slice(best).trimStart();
+}
+
+function buildSrt(cues, o) {
+  const off = o.offset || 0, out = [];
+  let n = 0;
+  for (const c of cues) {
+    const text = String(c.text || '').trim();
+    if (!text || c.end + off <= 0) continue;
+    const s = Math.max(0, c.start + off), e = Math.max(s + 0.04, c.end + off);
+    n++;
+    out.push(String(n), fmtSrt(s) + ' --> ' + fmtSrt(e), wrapText(text, o.wrap).replace(/\n/g, '\r\n'), '');
+  }
+  return out.join('\r\n');
+}
+function buildTxt(cues) { return cues.map(c => String(c.text || '').trim()).filter(Boolean).join('\n'); }
+function parseSrt(text) {
+  const blocks = String(text).replace(/^﻿/, '').replace(/\r/g, '').split(/\n[ \t]*\n/);
+  const out = [];
+  for (const b of blocks) {
+    const lines = b.split('\n').filter(l => l.trim() !== '');
+    const ti = lines.findIndex(l => l.includes('-->'));
+    if (ti < 0) continue;
+    const [a, z] = lines[ti].split('-->').map(x => x.trim().split(/\s+/)[0]);
+    const s = parseTime(a), e = parseTime(z);
+    if (!isFinite(s) || !isFinite(e)) continue;
+    out.push({ start: s, end: e, text: lines.slice(ti + 1).join('\n').replace(/<[^>]+>/g, '') });
+  }
+  return out;
+}
+
+function encodeWav(samples, sr) {
+  const buf = new ArrayBuffer(44 + samples.length * 2), v = new DataView(buf);
+  const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + samples.length * 2, true); w(8, 'WAVE');
+  w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  w(36, 'data'); v.setUint32(40, samples.length * 2, true);
+  let peak = 0;
+  for (let i = 0; i < samples.length; i++) { const a = Math.abs(samples[i]); if (a > peak) peak = a; }
+  const gain = peak > 0 ? Math.min(4, 0.9 / peak) : 1; // lift quiet recordings, never clip
+  for (let i = 0, o = 44; i < samples.length; i++, o += 2) {
+    const x = Math.max(-1, Math.min(1, samples[i] * gain));
+    v.setInt16(o, x < 0 ? x * 0x8000 : x * 0x7FFF, true);
+  }
+  return buf;
+}
+
+/* Split long audio near quiet moments so no word is cut in half. Returns [startSample, endSample] pairs. */
+function planChunks(pcm, sr) {
+  const n = pcm.length;
+  if (n / sr <= CHUNK_TARGET + 30) return [[0, n]];
+  const win = Math.round(sr * 0.05), chunks = [];
+  let start = 0;
+  while (start < n) {
+    if ((n - start) / sr <= CHUNK_TARGET + 30) { chunks.push([start, n]); break; }
+    const lo = start + Math.round((CHUNK_TARGET - 25) * sr), hi = Math.min(n, start + Math.round((CHUNK_TARGET + 15) * sr));
+    let best = lo, bestE = Infinity;
+    for (let p = lo; p + win <= hi; p += win) {
+      let e = 0;
+      for (let i = p; i < p + win; i++) e += pcm[i] * pcm[i];
+      if (e < bestE) { bestE = e; best = p; }
+    }
+    const cut = best + (win >> 1);
+    chunks.push([start, cut]);
+    start = cut;
+  }
+  return chunks;
+}
+
+function normalizeChunk(list, offset, dur) {
+  const out = [];
+  for (const c of list || []) {
+    const text = String((c && c.text) || '').trim();
+    if (!text) continue;
+    let s = parseTime(c.start), e = parseTime(c.end);
+    if (!isFinite(s)) continue;
+    s = Math.min(Math.max(0, s), dur);
+    if (!isFinite(e) || e <= s) e = s + Math.max(1, glen(text) / 12);
+    e = Math.min(e, dur);
+    if (e - s < 0.3) { e = Math.min(dur, s + 0.3); if (e - s < 0.3) s = Math.max(0, e - 0.3); }
+    out.push({ start: s + offset, end: e + offset, text });
+  }
+  out.sort((a, b) => a.start - b.start);
+  for (let i = 0; i < out.length - 1; i++) {
+    if (out[i].end > out[i + 1].start) out[i].end = Math.max(out[i].start + 0.2, out[i + 1].start);
+  }
+  return out;
+}
+
+/* ---------- Gemini ---------- */
+const SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    cues: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          start: { type: 'STRING', description: 'When the first word of this cue begins, MM:SS.mmm from the start of the clip' },
+          end:   { type: 'STRING', description: 'When the last word of this cue ends, MM:SS.mmm from the start of the clip' },
+          text:  { type: 'STRING', description: 'Exactly what is said during this cue' }
+        },
+        required: ['start', 'end', 'text'],
+        propertyOrdering: ['start', 'end', 'text']
+      }
+    }
+  },
+  required: ['cues']
+};
+
+function buildPrompt(clipDur, o) {
+  const lang = {
+    km: 'The speech is in Khmer. Write it verbatim in Khmer script (អក្សរខ្មែរ). Do not translate and do not romanize. If the speaker says an English word, name or brand in English, keep it in Latin letters.',
+    mix: 'The speech mixes Khmer and English. Write Khmer speech in Khmer script and English speech in English, exactly as spoken. Do not translate.',
+    en: 'The speech is in English. Write it verbatim in English. Do not translate.',
+    auto: 'Detect the spoken language and write the speech verbatim in that language and its usual script. Do not translate.'
+  }[o.lang];
+  const len = CUE_LEN[o.cueLen] || CUE_LEN.medium;
+  return [
+    'You are a professional subtitle transcriber.',
+    lang,
+    `Split the transcript into subtitle cues. Each cue is one short phrase or sentence, at most ${len.dur} seconds long and at most about ${len.chars} characters. Start a new cue when the speaker changes or pauses.`,
+    'End Khmer sentences with the Khmer full stop ។. Leave out filler sounds, and do not describe music or background noise.',
+    `Timestamps are measured from the start of this clip and written as MM:SS.mmm. This clip is ${fmtClock(clipDur)} long, so no timestamp can be later than that. Give each cue's start when its first word begins and its end when its last word ends. Keep cues in order with no overlaps.`,
+    'If nobody speaks in the clip, return an empty list of cues.',
+    o.context ? 'Use these spellings for names, places and terms when they are spoken:\n' + o.context : ''
+  ].filter(Boolean).join('\n\n');
+}
+
+const sleep = (ms, signal) => new Promise((res, rej) => {
+  const t = setTimeout(res, ms);
+  if (signal) signal.addEventListener('abort', () => { clearTimeout(t); rej(new DOMException('Aborted', 'AbortError')); }, { once: true });
+});
+function toBase64(buf) {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(String(r.result).split(',')[1]);
+    r.onerror = () => rej(r.error);
+    r.readAsDataURL(new Blob([buf]));
+  });
+}
+function apiError(status, msg, model) {
+  const m = msg || '';
+  let text, fatal = false;
+  if (status === 400 && /api key|API_KEY/i.test(m)) { text = 'Google did not accept this API key. Copy it again from Google AI Studio and paste it in step 1.'; fatal = true; }
+  else if (status === 401 || status === 403) { text = 'This API key is not allowed to use the Gemini API. ' + m; fatal = true; }
+  else if (status === 404) { text = `Google could not find the model "${model}". Open Model in step 3 and pick another one.`; fatal = true; }
+  else if (status === 429) { text = 'Your Gemini rate limit or quota is used up for now. Wait a minute, then press Transcribe missing parts.'; }
+  else if (status >= 500) { text = `Google's service had a problem (${status}). Try again in a moment.`; }
+  else { text = 'Google rejected the request: ' + (m || 'error ' + status); fatal = status === 400; }
+  const e = new Error(text); e.fatal = fatal; return e;
+}
+function parseResponse(data) {
+  if (data && data.promptFeedback && data.promptFeedback.blockReason) throw new Error('Google declined to transcribe this audio (' + data.promptFeedback.blockReason + ').');
+  const cand = data && data.candidates && data.candidates[0];
+  if (!cand) throw new Error('Google returned no transcript for this part.');
+  const text = ((cand.content && cand.content.parts) || []).filter(p => p.text && !p.thought).map(p => p.text).join('');
+  let list = null;
+  try {
+    const j = JSON.parse(text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''));
+    list = Array.isArray(j) ? j : j && j.cues;
+  } catch (e) { /* fall through to salvage */ }
+  if (!Array.isArray(list)) {
+    // Salvage complete cues from a cut-off or malformed reply.
+    list = [];
+    const re = /\{\s*"start"\s*:\s*"([^"]*)"\s*,\s*"end"\s*:\s*"([^"]*)"\s*,\s*"text"\s*:\s*"((?:[^"\\]|\\.)*)"/g;
+    let m;
+    while ((m = re.exec(text))) {
+      let t; try { t = JSON.parse('"' + m[3] + '"'); } catch (e) { t = m[3]; }
+      list.push({ start: m[1], end: m[2], text: t });
+    }
+    if (!list.length && cand.finishReason && cand.finishReason !== 'STOP') throw new Error('The transcript stopped early (' + cand.finishReason + ').');
+  }
+  return list;
+}
+async function transcribeChunk(samples, sr, o, signal) {
+  const b64 = await toBase64(encodeWav(samples, sr));
+  const body = JSON.stringify({
+    contents: [{ role: 'user', parts: [
+      { inline_data: { mime_type: 'audio/wav', data: b64 } },
+      { text: buildPrompt(samples.length / sr, o) }
+    ] }],
+    generationConfig: { responseMimeType: 'application/json', responseSchema: SCHEMA }
+  });
+  for (let attempt = 0; ; attempt++) {
+    let res;
+    try {
+      res = await fetch(API_BASE + encodeURIComponent(o.model) + ':generateContent', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': o.key }, body, signal
+      });
+    } catch (e) {
+      if (e.name === 'AbortError') throw e;
+      if (attempt < 2) { await sleep(2000 * (attempt + 1), signal); continue; }
+      throw new Error('Could not reach Google. Check your internet connection and try again.');
+    }
+    if (res.ok) return parseResponse(await res.json());
+    let msg = '';
+    try { const j = await res.json(); msg = (j.error && j.error.message) || ''; } catch (e) {}
+    if ((res.status === 429 || res.status >= 500) && attempt < 3) { await sleep(5000 * (attempt + 1), signal); continue; }
+    throw apiError(res.status, msg, o.model);
+  }
+}
+
+/* ---------- Audio ---------- */
+async function decodeAudio(file) {
+  const ab = await file.arrayBuffer();
+  const AC = window.AudioContext || window.webkitAudioContext;
+  const ctx = new AC();
+  let decoded;
+  try {
+    decoded = await new Promise((res, rej) => {
+      const p = ctx.decodeAudioData(ab, res, rej);
+      if (p && typeof p.then === 'function') p.then(res, rej);
+    });
+  } finally { if (ctx.close) ctx.close(); }
+  for (const sr of [TARGET_SR, 22050, decoded.sampleRate]) {
+    try {
+      const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+      const off = new OAC(1, Math.max(1, Math.ceil(decoded.duration * sr)), sr);
+      const src = off.createBufferSource();
+      src.buffer = decoded; src.connect(off.destination); src.start();
+      const out = await off.startRendering();
+      return { pcm: out.getChannelData(0), sr };
+    } catch (e) { /* try the next rate */ }
+  }
+  throw new Error('resample failed');
+}
+
+/* ---------- DOM ---------- */
+const $ = id => document.getElementById(id);
+const el = {
+  apiKey: $('apiKey'), showKey: $('showKey'), remember: $('rememberKey'),
+  drop: $('drop'), fileInput: $('fileInput'), chooseBtn: $('chooseBtn'), recBtn: $('recBtn'), recLabel: $('recLabel'),
+  fileInfo: $('fileInfo'), fileName: $('fileName'), fileDur: $('fileDur'), fileSub: $('fileSub'), saveRec: $('saveRec'),
+  lang: $('lang'), cueLen: $('cueLen'), context: $('context'), model: $('model'), modelCustom: $('modelCustom'),
+  runBtn: $('runBtn'), progress: $('progress'), status: $('status'), runExtra: $('runExtra'), cancelBtn: $('cancelBtn'), retryBtn: $('retryBtn'),
+  screen: $('screen'), media: $('media'), screenLabel: $('screenLabel'), subtitle: $('subtitle'),
+  playBtn: $('playBtn'), icoPlay: $('icoPlay'), icoPause: $('icoPause'), timeEl: $('timeEl'), speed: $('speed'),
+  wave: $('wave'), waveEmpty: $('waveEmpty'),
+  count: $('count'), sortBtn: $('sortBtn'), srtInput: $('srtInput'), openSrtBtn: $('openSrtBtn'), banner: $('banner'),
+  list: $('cueList'), emptyCues: $('emptyCues'), addBtn: $('addBtn'), clearBtn: $('clearBtn'),
+  fileBase: $('fileBase'), wrap: $('wrap'), offset: $('offset'), bom: $('bom'),
+  dlSrt: $('dlSrt'), dlTxt: $('dlTxt'), copySrt: $('copySrt'), srtPreview: $('srtPreview'), srtText: $('srtText'),
+  toast: $('toast'), toastMsg: $('toastMsg'), toastUndo: $('toastUndo'), tpl: $('cueTpl')
+};
+const media = el.media;
+
+let uid = 0;
+const mk = c => ({ id: ++uid, start: +c.start || 0, end: +c.end || 0, text: String(c.text || '') });
+const state = {
+  cues: EXAMPLE.map(mk), example: true, dirty: false,
+  file: null, pcm: null, sr: TARGET_SR, duration: 0, mediaUrl: '', hasMedia: false,
+  chunks: [], results: [], busy: false, abort: null, cancelled: false,
+  recorder: null, recBlob: null, playUntil: null, activeId: null, undo: null
+};
+const rows = new Map();
+
+/* ---------- Status & toast ---------- */
+function setStatus(msg, kind) { el.status.textContent = msg || ''; el.status.className = 'status' + (kind ? ' ' + kind : ''); }
+let toastTimer = 0;
+function toast(msg, undo) {
+  el.toastMsg.textContent = msg; el.toastUndo.hidden = !undo; el.toast.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { el.toast.hidden = true; state.undo = null; }, undo ? 6000 : 3000);
+}
+el.toastUndo.addEventListener('click', () => {
+  if (!state.undo) return;
+  const { cue, index } = state.undo; state.undo = null;
+  state.cues.splice(Math.min(index, state.cues.length), 0, cue);
+  el.toast.hidden = true; renderCues();
+});
+
+/* ---------- Settings ---------- */
+function loadSettings() {
+  const s = LS.get('kvt.settings', {});
+  if (s.lang) el.lang.value = s.lang;
+  if (s.cueLen) el.cueLen.value = s.cueLen;
+  if (s.context) el.context.value = s.context;
+  if (s.model) el.model.value = s.model;
+  if (!el.model.value) el.model.value = 'gemini-3.8-flash';
+  if (s.modelCustom) el.modelCustom.value = s.modelCustom;
+  if (s.wrap != null) el.wrap.value = s.wrap;
+  if (s.bom === false) el.bom.checked = false;
+  el.modelCustom.hidden = el.model.value !== '__custom';
+  const key = LS.get('kvt.key', '');
+  if (key) { el.apiKey.value = key; el.remember.checked = true; }
+}
+function saveSettings() {
+  LS.set('kvt.settings', {
+    lang: el.lang.value, cueLen: el.cueLen.value, context: el.context.value,
+    model: el.model.value, modelCustom: el.modelCustom.value, wrap: el.wrap.value, bom: el.bom.checked
+  });
+}
+['lang', 'cueLen', 'context', 'modelCustom', 'wrap', 'bom'].forEach(k => el[k].addEventListener('change', saveSettings));
+el.model.addEventListener('change', () => { el.modelCustom.hidden = el.model.value !== '__custom'; if (!el.modelCustom.hidden) el.modelCustom.focus(); saveSettings(); });
+const currentModel = () => el.model.value === '__custom' ? el.modelCustom.value.trim().replace(/^models\//, '') : el.model.value;
+
+el.showKey.addEventListener('click', () => {
+  const show = el.apiKey.type === 'password';
+  el.apiKey.type = show ? 'text' : 'password';
+  el.showKey.textContent = show ? 'Hide' : 'Show';
+  el.showKey.setAttribute('aria-pressed', String(show));
+});
+el.apiKey.addEventListener('input', () => { if (el.remember.checked) LS.set('kvt.key', el.apiKey.value.trim()); });
+el.remember.addEventListener('change', () => { if (el.remember.checked) LS.set('kvt.key', el.apiKey.value.trim()); else LS.del('kvt.key'); });
+
+/* ---------- Session save ---------- */
+let saveTimer = 0;
+function saveSession() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => LS.set('kvt.session', {
+    example: state.example, base: el.fileBase.value,
+    cues: state.cues.map(c => ({ start: c.start, end: c.end, text: c.text }))
+  }), 400);
+}
+
+/* ---------- Cue list ---------- */
+function setBanner(msg) { el.banner.textContent = msg || ''; el.banner.hidden = !msg; }
+function renderCues() {
+  rows.clear();
+  const frag = document.createDocumentFragment();
+  state.cues.forEach((c, i) => {
+    const li = el.tpl.content.firstElementChild.cloneNode(true);
+    li.dataset.id = c.id;
+    li.querySelector('.idx').textContent = i + 1;
+    li.querySelector('.t-start').value = fmtClock(c.start);
+    li.querySelector('.t-end').value = fmtClock(c.end);
+    li.querySelector('.text').value = c.text;
+    rows.set(c.id, li);
+    frag.appendChild(li);
+  });
+  el.list.textContent = '';
+  el.list.appendChild(frag);
+  el.list.querySelectorAll('textarea').forEach(autoGrow);
+  el.emptyCues.hidden = state.cues.length > 0;
+  el.count.textContent = state.cues.length + (state.cues.length === 1 ? ' cue' : ' cues');
+  if (!state.example && el.banner.dataset.kind === 'example') { setBanner(''); el.banner.dataset.kind = ''; }
+  validate(); state.activeId = null; updatePlayhead(true); refreshPreview(); saveSession();
+}
+function validate() {
+  let prevEnd = -Infinity, prevStart = -Infinity, unsorted = false;
+  for (const c of state.cues) {
+    const row = rows.get(c.id); if (!row) continue;
+    const badRange = !(c.end > c.start), overlap = c.start < prevEnd - 0.005;
+    if (c.start < prevStart) unsorted = true;
+    row.classList.toggle('bad', badRange || overlap);
+    let meta = (Math.max(0, c.end - c.start)).toFixed(1) + ' s · ' + glen(c.text.trim()) + ' chars';
+    if (badRange) meta += ' · ends before it starts';
+    else if (overlap) meta += ' · overlaps the cue above';
+    row.querySelector('.meta').textContent = meta;
+    prevEnd = Math.max(prevEnd, c.end); prevStart = c.start;
+  }
+  el.sortBtn.hidden = !unsorted;
+}
+const supportsFieldSizing = typeof CSS !== 'undefined' && CSS.supports && CSS.supports('field-sizing', 'content');
+function autoGrow(ta) { if (supportsFieldSizing) return; ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 2 + 'px'; }
+const cueOf = node => { const li = node.closest('.cue'); return li ? state.cues.find(c => c.id === +li.dataset.id) : null; };
+function touched() {
+  state.dirty = true;
+  if (state.example) { state.example = false; setBanner(''); el.banner.dataset.kind = ''; }
+}
+
+el.list.addEventListener('input', e => {
+  const c = cueOf(e.target); if (!c) return;
+  if (e.target.classList.contains('text')) { c.text = e.target.value; autoGrow(e.target); }
+  else {
+    const t = parseTime(e.target.value);
+    const ok = isFinite(t);
+    e.target.classList.toggle('invalid', !ok);
+    if (ok) c[e.target.classList.contains('t-start') ? 'start' : 'end'] = t;
+  }
+  touched(); validate(); drawWave(); refreshPreview(); saveSession();
+});
+el.list.addEventListener('change', e => {
+  if (!e.target.matches('.t-start, .t-end')) return;
+  const c = cueOf(e.target); if (!c) return;
+  e.target.value = fmtClock(e.target.classList.contains('t-start') ? c.start : c.end);
+  e.target.classList.remove('invalid');
+});
+el.list.addEventListener('click', e => {
+  const btn = e.target.closest('[data-act]'); if (!btn) return;
+  const c = cueOf(btn); if (!c) return;
+  const i = state.cues.indexOf(c), row = rows.get(c.id);
+  switch (btn.dataset.act) {
+    case 'play':
+      if (!state.hasMedia) { toast('Add the audio in step 2 to play cues.'); return; }
+      media.currentTime = c.start; state.playUntil = c.end; media.play().catch(() => {});
+      return;
+    case 'setstart':
+    case 'setend': {
+      if (!state.hasMedia) { toast('Add the audio in step 2 first.'); return; }
+      const key = btn.dataset.act === 'setstart' ? 'start' : 'end';
+      c[key] = media.currentTime;
+      row.querySelector(key === 'start' ? '.t-start' : '.t-end').value = fmtClock(c[key]);
+      touched(); validate(); drawWave(); refreshPreview(); saveSession();
+      return;
+    }
+    case 'merge': {
+      const next = state.cues[i + 1];
+      if (!next) { toast('There is no cue below to merge with.'); return; }
+      c.end = Math.max(c.end, next.end);
+      c.text = (c.text.trim() + ' ' + next.text.trim()).trim();
+      state.cues.splice(i + 1, 1);
+      touched(); renderCues();
+      return;
+    }
+    case 'del':
+      state.cues.splice(i, 1);
+      state.undo = { cue: c, index: i };
+      touched(); renderCues(); toast('Cue ' + (i + 1) + ' deleted.', true);
+      return;
+  }
+});
+el.addBtn.addEventListener('click', () => {
+  const last = state.cues[state.cues.length - 1];
+  const start = state.hasMedia && media.currentTime > 0 ? media.currentTime : (last ? last.end + 0.2 : 0);
+  const cue = mk({ start, end: start + 2, text: '' });
+  let at = state.cues.findIndex(x => x.start > start);
+  if (at < 0) at = state.cues.length;
+  state.cues.splice(at, 0, cue);
+  touched(); renderCues();
+  const row = rows.get(cue.id);
+  if (row) { row.scrollIntoView({ block: 'nearest' }); row.querySelector('.text').focus(); }
+});
+el.clearBtn.addEventListener('click', () => {
+  if (!state.cues.length) return;
+  if (!window.confirm('Delete all ' + state.cues.length + ' cues?')) return;
+  state.cues = []; touched(); renderCues();
+});
+el.sortBtn.addEventListener('click', () => { state.cues.sort((a, b) => a.start - b.start); renderCues(); });
+
+el.srtInput.addEventListener('change', async () => {
+  const f = el.srtInput.files[0]; el.srtInput.value = '';
+  if (!f) return;
+  const parsed = parseSrt(await f.text());
+  if (!parsed.length) { setStatus('No subtitles were found in ' + f.name + '. Check that it is an .srt file.', 'err'); return; }
+  if (!state.example && state.cues.length && !window.confirm('Replace your current subtitles with the ' + parsed.length + ' cues in ' + f.name + '?')) return;
+  state.cues = parsed.map(mk); state.example = false; state.dirty = true;
+  el.fileBase.value = f.name.replace(/\.[^.]+$/, '');
+  setBanner(''); renderCues();
+  setStatus('Opened ' + parsed.length + ' cues from ' + f.name + '.', 'done');
+});
+
+/* ---------- Media & waveform ---------- */
+function loadMedia(file) {
+  if (state.mediaUrl) URL.revokeObjectURL(state.mediaUrl);
+  state.mediaUrl = URL.createObjectURL(file);
+  media.src = state.mediaUrl;
+  media.playbackRate = +el.speed.value;
+  state.hasMedia = true;
+  el.screen.classList.add('audio-only');
+  el.screenLabel.textContent = file.name;
+}
+media.addEventListener('loadedmetadata', () => {
+  el.screen.classList.toggle('audio-only', !(media.videoWidth > 0));
+  if (!state.duration && isFinite(media.duration)) state.duration = media.duration;
+  updatePlayhead(true);
+});
+el.speed.addEventListener('change', () => { media.playbackRate = +el.speed.value; });
+
+function setPlayIcon(playing) {
+  el.icoPlay.hidden = playing; el.icoPause.hidden = !playing;
+  el.playBtn.setAttribute('aria-label', playing ? 'Pause' : 'Play');
+}
+el.playBtn.addEventListener('click', () => {
+  if (!state.hasMedia) { toast('Add audio in step 2 to play it here.'); return; }
+  if (media.paused) { state.playUntil = null; media.play().catch(() => {}); } else media.pause();
+});
+let raf = 0;
+function tick() { updatePlayhead(); if (!media.paused) raf = requestAnimationFrame(tick); }
+media.addEventListener('play', () => { setPlayIcon(true); cancelAnimationFrame(raf); tick(); });
+media.addEventListener('pause', () => { setPlayIcon(false); updatePlayhead(); });
+media.addEventListener('seeked', () => updatePlayhead());
+media.addEventListener('ended', () => { setPlayIcon(false); state.playUntil = null; });
+
+function activeCueAt(t) {
+  let found = null;
+  for (const c of state.cues) if (t >= c.start && t < c.end) { found = c; break; }
+  return found;
+}
+function updatePlayhead(force) {
+  const t = state.hasMedia ? media.currentTime || 0 : 0;
+  if (state.playUntil != null && t >= state.playUntil) { media.pause(); state.playUntil = null; }
+  const dur = state.duration || (isFinite(media.duration) ? media.duration : 0);
+  el.timeEl.innerHTML = '<b>' + fmtShort(t) + '</b> / ' + fmtShort(dur);
+  let cue = state.hasMedia ? activeCueAt(t) : null;
+  const id = cue ? cue.id : null;
+  if (id !== state.activeId || force) {
+    if (state.activeId != null && rows.get(state.activeId)) rows.get(state.activeId).classList.remove('active');
+    if (id != null && rows.get(id)) rows.get(id).classList.add('active');
+    state.activeId = id;
+  }
+  if (!state.hasMedia && state.example && state.cues[0]) cue = state.cues[0];
+  const shown = cue && cue.text.trim() ? wrapText(cue.text, +el.wrap.value) : '';
+  if (el.subtitle.textContent !== shown) el.subtitle.textContent = shown;
+  el.subtitle.hidden = !shown;
+  drawWave();
+}
+
+let peaksPath = null, colors = null;
+function readColors() {
+  const cs = getComputedStyle(document.documentElement);
+  const g = n => cs.getPropertyValue(n).trim();
+  colors = { wave: g('--wave'), played: g('--wave-played'), band: g('--cue-band'), bandActive: g('--cue-band-active'), head: g('--playhead') };
+}
+function sizeWave() {
+  if (el.wave.hidden) return;
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.max(1, Math.round(el.wave.clientWidth * dpr)), h = Math.round(76 * dpr);
+  if (el.wave.width !== w || el.wave.height !== h) { el.wave.width = w; el.wave.height = h; }
+  buildPeaks(); drawWave();
+}
+function buildPeaks() {
+  peaksPath = null;
+  const pcm = state.pcm; if (!pcm) return;
+  const W = el.wave.width, H = el.wave.height, mid = H / 2, per = pcm.length / W;
+  const mins = new Float32Array(W), maxs = new Float32Array(W);
+  let top = 0.02;
+  for (let i = 0; i < W; i++) {
+    const a = Math.floor(i * per), b = Math.min(pcm.length, Math.floor((i + 1) * per));
+    const step = Math.max(1, Math.floor((b - a) / 600));
+    let mn = 0, mx = 0;
+    for (let j = a; j < b; j += step) { const v = pcm[j]; if (v < mn) mn = v; if (v > mx) mx = v; }
+    mins[i] = mn; maxs[i] = mx; if (mx > top) top = mx; if (-mn > top) top = -mn;
+  }
+  const scale = (mid * 0.9) / top, p = new Path2D();
+  for (let i = 0; i < W; i++) {
+    const y1 = mid - maxs[i] * scale, y2 = mid - mins[i] * scale;
+    p.rect(i, y1, 1, Math.max(1, y2 - y1));
+  }
+  peaksPath = p;
+}
+function drawWave() {
+  if (!state.pcm || el.wave.hidden) return;
+  if (!colors) readColors();
+  const ctx = el.wave.getContext('2d'), W = el.wave.width, H = el.wave.height;
+  const dur = state.duration || 1, x = t => (t / dur) * W, dpr = window.devicePixelRatio || 1;
+  ctx.clearRect(0, 0, W, H);
+  for (const c of state.cues) {
+    ctx.fillStyle = c.id === state.activeId ? colors.bandActive : colors.band;
+    ctx.fillRect(x(c.start), 0, Math.max(dpr, x(c.end) - x(c.start)), H);
+  }
+  if (!peaksPath) return;
+  const px = x(media.currentTime || 0);
+  ctx.fillStyle = colors.wave; ctx.fill(peaksPath);
+  ctx.save(); ctx.beginPath(); ctx.rect(0, 0, px, H); ctx.clip();
+  ctx.fillStyle = colors.played; ctx.fill(peaksPath); ctx.restore();
+  ctx.fillStyle = colors.head; ctx.fillRect(Math.round(px - dpr / 2), 0, Math.max(1, Math.round(dpr)), H);
+}
+function seekFromPointer(e) {
+  if (!state.hasMedia || !state.duration) return;
+  const r = el.wave.getBoundingClientRect();
+  const t = Math.min(state.duration, Math.max(0, ((e.clientX - r.left) / r.width) * state.duration));
+  media.currentTime = t; state.playUntil = null; updatePlayhead();
+}
+let dragging = false;
+el.wave.addEventListener('pointerdown', e => { dragging = true; el.wave.setPointerCapture(e.pointerId); seekFromPointer(e); });
+el.wave.addEventListener('pointermove', e => { if (dragging) seekFromPointer(e); });
+el.wave.addEventListener('pointerup', () => { dragging = false; });
+el.wave.addEventListener('pointercancel', () => { dragging = false; });
+el.wave.addEventListener('keydown', e => {
+  if (!state.hasMedia) return;
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    e.preventDefault();
+    media.currentTime = Math.max(0, Math.min(state.duration, media.currentTime + (e.key === 'ArrowLeft' ? -2 : 2)));
+    updatePlayhead();
+  } else if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); el.playBtn.click(); }
+});
+if (typeof ResizeObserver === 'function') new ResizeObserver(() => sizeWave()).observe(el.wave);
+else window.addEventListener('resize', sizeWave);
+const mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+if (mq && mq.addEventListener) mq.addEventListener('change', () => { colors = null; drawWave(); });
+new MutationObserver(() => { colors = null; drawWave(); }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+/* ---------- Loading a file ---------- */
+const MEDIA_EXT = /\.(mp3|wav|m4a|aac|ogg|oga|opus|flac|webm|mp4|mov|m4v|mkv|aif|aiff|amr|3gp|wma)$/i;
+async function handleFile(file, fromRecording) {
+  if (!file) return;
+  if (!/^(audio|video)\//.test(file.type) && !MEDIA_EXT.test(file.name)) {
+    setStatus('“' + file.name + '” is not an audio or video file. Choose an MP3, WAV, M4A, MP4 or similar.', 'err');
+    return;
+  }
+  state.file = file; state.pcm = null; state.duration = 0; state.chunks = []; state.results = [];
+  el.retryBtn.hidden = true; el.runExtra.hidden = true;
+  loadMedia(file);
+  el.fileInfo.hidden = false;
+  el.fileName.textContent = file.name;
+  el.fileDur.textContent = '';
+  el.fileSub.textContent = 'Reading the audio…' + (file.size > 150e6 ? ' Large files take a while.' : '');
+  el.saveRec.hidden = !fromRecording;
+  if (!fromRecording) el.fileBase.value = file.name.replace(/\.[^.]+$/, '') || 'khmer-subtitles';
+  el.wave.hidden = true; el.waveEmpty.hidden = false;
+  el.waveEmpty.textContent = 'Reading the audio…';
+  setStatus('');
+  try {
+    const { pcm, sr } = await decodeAudio(file);
+    if (state.file !== file) return; // a newer file replaced this one
+    state.pcm = pcm; state.sr = sr; state.duration = pcm.length / sr;
+    const parts = planChunks(pcm, sr).length;
+    el.fileDur.textContent = fmtShort(state.duration);
+    el.fileSub.textContent = (file.size / 1048576).toFixed(1) + ' MB' + (parts > 1 ? ' · sent to Gemini in ' + parts + ' parts' : '');
+    el.wave.hidden = false; el.waveEmpty.hidden = true;
+    sizeWave(); updatePlayhead(true);
+    setStatus('Ready. Press Transcribe when your key is in step 1.');
+  } catch (e) {
+    if (state.file !== file) return;
+    el.fileSub.textContent = '';
+    el.waveEmpty.textContent = 'No waveform: the audio could not be read.';
+    setStatus('This browser could not read the audio in “' + file.name + '”. Convert it to MP3 or WAV and try again.', 'err');
+  }
+}
+el.fileInput.addEventListener('change', () => { const f = el.fileInput.files[0]; el.fileInput.value = ''; handleFile(f); });
+['dragenter', 'dragover'].forEach(t => el.drop.addEventListener(t, e => { e.preventDefault(); el.drop.classList.add('over'); }));
+['dragleave', 'drop'].forEach(t => el.drop.addEventListener(t, e => { e.preventDefault(); el.drop.classList.remove('over'); }));
+el.drop.addEventListener('drop', e => { const f = e.dataTransfer && e.dataTransfer.files[0]; if (f && !state.busy) handleFile(f); });
+window.addEventListener('dragover', e => e.preventDefault());
+window.addEventListener('drop', e => e.preventDefault());
+
+/* ---------- Recording ---------- */
+let recTimer = 0;
+async function toggleRecord() {
+  if (state.recorder) { state.recorder.stop(); return; }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) {
+    setStatus('Recording needs a secure page. Open this page from an https address (for example GitHub Pages), or upload a file instead.', 'err');
+    return;
+  }
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+  catch (e) {
+    setStatus(e.name === 'NotAllowedError' ? 'The microphone is blocked. Allow it for this site in your browser settings, then press Record again.' : 'The microphone could not start: ' + e.message, 'err');
+    return;
+  }
+  const types = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
+  const mime = types.find(t => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || '';
+  const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+  const parts = [];
+  rec.ondataavailable = e => { if (e.data && e.data.size) parts.push(e.data); };
+  rec.onstop = () => {
+    stream.getTracks().forEach(t => t.stop());
+    clearInterval(recTimer); state.recorder = null;
+    el.recBtn.setAttribute('aria-pressed', 'false'); el.recLabel.textContent = 'Record';
+    const type = (rec.mimeType || mime || 'audio/webm').split(';')[0];
+    const ext = type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm';
+    const d = new Date();
+    const name = 'recording-' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '-' + pad(d.getHours()) + pad(d.getMinutes()) + '.' + ext;
+    state.recBlob = new File(parts, name, { type });
+    el.fileBase.value = name.replace(/\.[^.]+$/, '');
+    handleFile(state.recBlob, true);
+  };
+  rec.start(1000);
+  state.recorder = rec;
+  const t0 = Date.now();
+  el.recBtn.setAttribute('aria-pressed', 'true'); el.recLabel.textContent = 'Stop · 0:00';
+  recTimer = setInterval(() => { el.recLabel.textContent = 'Stop · ' + fmtShort((Date.now() - t0) / 1000); }, 500);
+  setStatus('Recording. Press Stop when you are done.');
+}
+el.recBtn.addEventListener('click', toggleRecord);
+el.saveRec.addEventListener('click', () => { if (state.recBlob) downloadBlob(state.recBlob.name, state.recBlob); });
+
+/* ---------- Transcription ---------- */
+function setBusy(b) {
+  state.busy = b;
+  el.runBtn.disabled = b; el.runBtn.textContent = b ? 'Transcribing…' : 'Transcribe';
+  el.recBtn.disabled = b; el.fileInput.disabled = b; el.srtInput.disabled = b;
+  el.chooseBtn.style.pointerEvents = b ? 'none' : ''; el.openSrtBtn.style.pointerEvents = b ? 'none' : '';
+  el.list.inert = b; el.addBtn.disabled = b; el.clearBtn.disabled = b;
+  el.progress.hidden = !b; el.runExtra.hidden = false; el.cancelBtn.hidden = !b;
+  if (b) el.retryBtn.hidden = true;
+}
+function setProgress(done, total) {
+  const bar = el.progress.firstElementChild;
+  el.progress.classList.toggle('indeterminate', total === 1);
+  bar.style.width = total === 1 ? '' : Math.round((done / total) * 100) + '%';
+  setStatus(total === 1 ? 'Listening to the audio… this usually takes under a minute.' : 'Transcribing… ' + done + ' of ' + total + ' parts done.');
+}
+function rebuildFromResults() {
+  state.cues = state.results.filter(Boolean).flat().map(mk);
+  renderCues();
+}
+const missingParts = () => state.results.map((r, i) => (r ? -1 : i)).filter(i => i >= 0);
+
+async function runTranscription(retry) {
+  const key = el.apiKey.value.trim();
+  if (!key) { setStatus('Paste your Gemini API key in step 1 first.', 'err'); el.apiKey.focus(); return; }
+  if (!state.pcm) { setStatus(state.file ? 'The audio is still loading or could not be read.' : 'Add an audio or video file, or record your voice, in step 2 first.', 'err'); return; }
+  const model = currentModel();
+  if (!model) { setStatus('Type a model ID under Model, or pick gemini-3.8-flash.', 'err'); return; }
+  if (!retry) {
+    if (!state.example && state.cues.length && !window.confirm('Replace your current subtitles with a new transcript?')) return;
+    state.chunks = planChunks(state.pcm, state.sr);
+    state.results = state.chunks.map(() => null);
+  } else if (state.dirty && !window.confirm('Transcribing the missing parts rebuilds the list, so edits since the last run will be lost. Continue?')) return;
+
+  const o = { key, model, lang: el.lang.value, cueLen: el.cueLen.value, context: el.context.value.trim() };
+  const todo = missingParts();
+  state.example = false; setBanner(''); el.banner.dataset.kind = '';
+  state.cancelled = false;
+  let fatal = null, lastError = '', done = 0, ptr = 0;
+  const ac = new AbortController(); state.abort = ac;
+  setBusy(true); setProgress(0, todo.length); rebuildFromResults();
+
+  const worker = async () => {
+    while (ptr < todo.length && !ac.signal.aborted) {
+      const idx = todo[ptr++], [a, b] = state.chunks[idx];
+      try {
+        const list = await transcribeChunk(state.pcm.subarray(a, b), state.sr, o, ac.signal);
+        state.results[idx] = normalizeChunk(list, a / state.sr, (b - a) / state.sr);
+      } catch (e) {
+        if (ac.signal.aborted) return;
+        if (e.fatal) { fatal = e; ac.abort(); return; }
+        lastError = e.message;
+      }
+      done++;
+      if (!ac.signal.aborted) { setProgress(done, todo.length); rebuildFromResults(); }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, todo.length) }, worker));
+
+  state.abort = null;
+  setBusy(false);
+  rebuildFromResults();
+  state.dirty = false;
+  const miss = missingParts();
+  el.retryBtn.hidden = miss.length === 0;
+  el.runExtra.hidden = miss.length === 0;
+  if (fatal) setStatus(fatal.message, 'err');
+  else if (state.cancelled) setStatus('Stopped. Kept ' + state.cues.length + ' cues from the finished parts.' + (miss.length ? ' ' + miss.length + ' parts still to do.' : ''));
+  else if (miss.length) setStatus(miss.length + ' of ' + state.chunks.length + ' parts did not finish. ' + lastError, 'err');
+  else if (!state.cues.length) setStatus('No speech was found in this audio.', 'err');
+  else setStatus('Done: ' + state.cues.length + ' cues from ' + fmtShort(state.duration) + ' of audio. Play them to check the timing, then export.', 'done');
+}
+el.runBtn.addEventListener('click', () => runTranscription(false));
+el.retryBtn.addEventListener('click', () => runTranscription(true));
+el.cancelBtn.addEventListener('click', () => { if (state.abort) { state.cancelled = true; state.abort.abort(); } });
+
+/* ---------- Export ---------- */
+const exportOpts = () => ({ offset: parseFloat(el.offset.value) || 0, wrap: +el.wrap.value || 0 });
+const sortedCues = () => state.cues.slice().sort((a, b) => a.start - b.start);
+const baseName = () => (el.fileBase.value.trim().replace(/[\\/:*?"<>|]+/g, '-') || 'subtitles');
+function downloadBlob(name, blob) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+}
+function hasText() { if (state.cues.some(c => c.text.trim())) return true; toast('There are no subtitles to export yet.'); return false; }
+el.dlSrt.addEventListener('click', () => {
+  if (!hasText()) return;
+  const srt = buildSrt(sortedCues(), exportOpts());
+  downloadBlob(baseName() + '.srt', new Blob([(el.bom.checked ? '﻿' : '') + srt], { type: 'application/x-subrip;charset=utf-8' }));
+  toast('Downloaded ' + baseName() + '.srt');
+});
+el.dlTxt.addEventListener('click', () => {
+  if (!hasText()) return;
+  downloadBlob(baseName() + '.txt', new Blob([(el.bom.checked ? '﻿' : '') + buildTxt(sortedCues())], { type: 'text/plain;charset=utf-8' }));
+  toast('Downloaded ' + baseName() + '.txt');
+});
+el.copySrt.addEventListener('click', async () => {
+  if (!hasText()) return;
+  const text = buildSrt(sortedCues(), exportOpts());
+  try { await navigator.clipboard.writeText(text); toast('SRT copied to the clipboard.'); }
+  catch (e) {
+    const ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    let ok = false; try { ok = document.execCommand('copy'); } catch (err) {}
+    ta.remove();
+    toast(ok ? 'SRT copied to the clipboard.' : 'Copy was blocked. Open the preview below and copy from there.');
+  }
+});
+function refreshPreview() { if (el.srtPreview.open) el.srtText.textContent = buildSrt(sortedCues(), exportOpts()) || 'No subtitles yet.'; }
+el.srtPreview.addEventListener('toggle', refreshPreview);
+el.wrap.addEventListener('change', () => { refreshPreview(); updatePlayhead(true); });
+el.offset.addEventListener('input', refreshPreview);
+el.fileBase.addEventListener('input', saveSession);
+
+/* ---------- Start ---------- */
+loadSettings();
+const saved = LS.get('kvt.session', null);
+if (saved && !saved.example && Array.isArray(saved.cues) && saved.cues.length) {
+  state.cues = saved.cues.map(mk); state.example = false;
+  if (saved.base) el.fileBase.value = saved.base;
+  setBanner('Your subtitles from last time are back. Add the same audio again to play and check them.');
+  el.banner.dataset.kind = 'restored';
+} else {
+  setBanner('These are example cues so you can see how it works. Add your audio and press Transcribe to replace them.');
+  el.banner.dataset.kind = 'example';
+}
+renderCues();
+setPlayIcon(false);
+
+// Expose pure helpers for testing in the console.
+window.KhmerVTT = { parseTime, fmtSrt, fmtClock, wrapText, buildSrt, parseSrt, planChunks, normalizeChunk, parseResponse, encodeWav, glen };
+})();
+</script>
+</body>
+</html>
