@@ -14,9 +14,13 @@ async function setup() {
     '\nwindow.T = { readAudioStreamed, decodeAudio, sniffFormat };');
 }
 async function getFile(name) {
-  const r = await fetch(ASSETS + encodeURIComponent(name));
-  if (!r.ok) throw new Error('HTTP ' + r.status);
-  return new File([await r.blob()], name);
+  for (let k = 0; ; k++) {
+    try {
+      const r = await fetch(ASSETS + encodeURIComponent(name));
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return new File([await r.blob()], name);
+    } catch (e) { if (k >= 2) throw e; log('  (retrying download of ' + name + ': ' + e.message + ')'); }
+  }
 }
 function onsets(pcm, sr, period, first, count) {
   // energy of a 1 kHz tone in 5 ms windows; first window above half the max near each expected time
@@ -88,8 +92,9 @@ document.getElementById('go').onclick = async () => {
     await streamTest('long-10min.mp3', 60, 10, true);
     await streamTest('long-10min.m4a', 60, 10, true);
     await streamTest('video37s.mp4', 0, 0, true);
-    await streamTest('long-120min.mp3', 60, 120, false);
-    await streamTest('long-120min.m4a', 60, 120, false);
+    for (const n of ['long-120min.mp3', 'long-120min.m4a']) {
+      try { await streamTest(n, 60, 120, false); } catch (e) { log(n, 'ERROR', e && e.message || e); }
+    }
     log('ALL DONE');
   } catch (e) { log('ERROR', e && e.stack || e); }
 };

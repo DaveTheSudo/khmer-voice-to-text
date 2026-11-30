@@ -1494,7 +1494,7 @@ async function streamMp3(file, rate, onPiece, onProgress, onDuration) {
   if (head[0] === 0x49 && head[1] === 0x44 && head[2] === 0x33)   // ID3v2 tag
     pos = 10 + ((head[6] & 127) << 21 | (head[7] & 127) << 14 | (head[8] & 127) << 7 | (head[9] & 127)) + ((head[5] & 16) ? 10 : 0);
   const WARM = 8, MAXB = 16 << 20;
-  let srcRate = 0, rs = null, prev = [], first = true;
+  let srcRate = 0, rs = null, prev = [], first = true, trim = 0;
   while (pos < file.size) {
     const from = prev.length ? prev[0] : pos;
     const b = new Uint8Array(await file.slice(from, Math.min(file.size, pos + MAXB)).arrayBuffer());
@@ -1513,9 +1513,22 @@ async function streamMp3(file, rate, onPiece, onProgress, onDuration) {
       if (f.sr !== srcRate) { i += f.len; continue; }
       // the first frame of a file is often an index (Xing / Info / VBRI), not audio
       if (first && frames.length === 0 && samples === 0) {
-        const tag = String.fromCharCode.apply(null, b.subarray(i + 4, Math.min(i + f.len, i + 48)));
+        const tag = String.fromCharCode.apply(null, b.subarray(i, i + f.len));
         first = false;
-        if (/Xing|Info|VBRI/.test(tag)) { i += f.len; continue; }
+        const x = Math.max(tag.indexOf('Xing'), tag.indexOf('Info'));
+        if (x >= 0 || tag.indexOf('VBRI') >= 0) {
+          // encoder delay from the LAME tag, so timing matches players (delay + 529 decoder samples)
+          if (x >= 0) {
+            const fl = b[i + x + 7];
+            let o = i + x + 8 + (fl & 1 ? 4 : 0) + (fl & 2 ? 4 : 0) + (fl & 4 ? 100 : 0) + (fl & 8 ? 4 : 0);
+            const enc = String.fromCharCode.apply(null, b.subarray(o, o + 4));
+            if (/^(LAME|Lavc|Lavf|L3\.)/.test(enc) && o + 24 <= b.length) {
+              const delay = (b[o + 21] << 4) | (b[o + 22] >> 4);
+              if (delay <= 4096) trim = delay + 529;
+            }
+          }
+          i += f.len; continue;
+        }
       }
       frames.push([i, f.len, f.spf]); samples += f.spf;
       i += f.len;
@@ -1543,6 +1556,7 @@ async function streamMp3(file, rate, onPiece, onProgress, onDuration) {
     const skip = Math.max(0, warmSamples - missing);
     let part = mono.subarray(skip, skip + samples);
     if (part.length < samples) { const z = new Float32Array(samples); z.set(part); part = z; }
+    if (trim) { const k = Math.min(trim, part.length); part = part.subarray(k); trim -= k; }
     await onPiece(await rs.push(part));
     // the last few frames become the warm-up for the next piece
     const last = frames.slice(-WARM).map(fr => from + fr[0]);
@@ -1611,6 +1625,7 @@ async function streamMp4(file, rate, onPiece, onProgress, onDuration) {
   await loadMp4box();
   const mp4 = MP4Box.createFile();
   let track = null, failed = null, decoder = null, srcRate = 0, rs = null, durSec = 0, doneSamples = 0;
+  let skipLeft = 0, maxOut = Infinity, leadSilence = 0, outCount = 0;
   const queue = [], decoded = [];
   mp4.onError = e => { failed = new Error(String(e)); };
   mp4.onReady = info => {
@@ -1625,6 +1640,18 @@ async function streamMp4(file, rate, onPiece, onProgress, onDuration) {
       const esds = entry.esds || (entry.wave && entry.wave.esds);
       desc = esds.esd.descs[0].descs[0].data;
     } catch (e) { /* not AAC in an esds box */ }
+    // edit list: where the audio really starts (and ends), as players and the old decoder use it
+    try {
+      const trak = mp4.getTrackById(track.id), ents = (trak.edts && trak.edts.elst && trak.edts.elst.entries) || [];
+      let lead = 0;
+      for (const en of ents) {
+        if (en.media_time === -1) { lead += en.segment_duration / info.timescale; continue; }
+        skipLeft = Math.round(en.media_time / track.timescale * srcRate);
+        if (en.segment_duration > 0) maxOut = Math.round((lead + en.segment_duration / info.timescale) * srcRate);
+        break;
+      }
+      if (lead > 0) leadSilence = Math.round(lead * srcRate);
+    } catch (e) { /* no edit list */ }
     const cfg = { codec: track.codec, sampleRate: srcRate, numberOfChannels: track.audio.channel_count };
     if (desc) cfg.description = desc;
     decoder = new AudioDecoder({ output: d => decoded.push(d), error: e => { failed = e; } });
@@ -1651,9 +1678,13 @@ async function streamMp4(file, rate, onPiece, onProgress, onDuration) {
     }
     if (onProgress && durSec && srcRate) onProgress(Math.min(1, doneSamples / (durSec * srcRate)));
     if (pcmLen && (force || pcmLen >= 60 * srcRate)) {
-      const all = new Float32Array(pcmLen); let o = 0;
+      let all = new Float32Array(leadSilence + pcmLen), o = leadSilence;
+      leadSilence = 0;
       for (const x of pcmBuf) { all.set(x, o); o += x.length; }
       pcmBuf = []; pcmLen = 0;
+      if (skipLeft) { const k = Math.min(skipLeft, all.length); all = all.subarray(k); skipLeft -= k; }
+      if (outCount + all.length > maxOut) all = all.subarray(0, Math.max(0, maxOut - outCount));
+      outCount += all.length;
       if (!rs) rs = makeResampler(srcRate, rate);
       await onPiece(await rs.push(all));
     }
