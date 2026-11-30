@@ -196,6 +196,8 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
 .drop .km { color: var(--muted); font-size: 13.5px; }
 .drop .btn-row { justify-content: center; margin-top: 8px; }
 .formats { font: 400 11px/1.4 var(--font-mono); color: var(--muted); letter-spacing: .02em; }
+.btn.sample-btn { color: var(--accent); font-weight: 500; text-decoration: underline; text-underline-offset: 2px; padding: 4px 8px; }
+.btn.sample-btn:hover { color: var(--accent); filter: brightness(1.15); }
 
 .fileinfo { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: center; font-size: 13.5px; }
 .fileinfo .name { font-weight: 600; overflow-wrap: anywhere; }
@@ -339,6 +341,7 @@ footer { color: var(--muted); font-size: 13px; max-width: 70ch; display: flex; f
             <label class="btn" for="fileInput" id="chooseBtn">Choose file</label>
             <button class="btn rec" id="recBtn" type="button" aria-pressed="false"><span class="dot"></span><span id="recLabel">Record</span></button>
           </div>
+          <button class="btn small ghost sample-btn" id="sampleBtn" type="button">or try a 7-second Khmer sample</button>
           <p class="formats">MP3 · WAV · M4A · OGG · MP4 · MOV · WEBM</p>
           <input type="file" id="fileInput" accept="audio/*,video/*,.mp3,.wav,.m4a,.aac,.ogg,.opus,.flac,.webm,.mp4,.mov,.m4v,.mkv" hidden>
         </div>
@@ -359,7 +362,7 @@ footer { color: var(--muted); font-size: 13px; max-width: 70ch; display: flex; f
             <label><input type="radio" name="engine" value="gemini"><span class="name">Gemini</span><span class="desc">More accurate. Needs a Google API key.</span></label>
           </div>
         </fieldset>
-        <p class="hint" id="localNote">Khmer speech only. The first time, your browser downloads a speech model of about 300 MB and keeps it for next time. Your audio never leaves this device. Works best on a computer.</p>
+        <p class="hint" id="localNote">Khmer speech only. The first time, your browser downloads the Krama speech model (about 340 MB) and keeps it for next time. Your audio never leaves this device. Works best on a computer; it needs about 1 GB of free memory.</p>
         <div class="gemini-opts" id="geminiOpts" hidden>
         <div class="field">
           <label for="apiKey">Gemini API key</label>
@@ -500,7 +503,7 @@ footer { color: var(--muted); font-size: 13px; max-width: 70ch; display: flex; f
   <footer>
     <p>AI timestamps are close but not exact. Play each cue with ▶ and nudge it with the start and end buttons before you export.</p>
     <p>In Free mode your audio stays on your device. In Gemini mode it goes straight from this page to Google using your own key. Subtitles are saved only in this browser.</p>
-    <p>Free mode uses the <a href="https://huggingface.co/sengtha/whisper-base-khmer" target="_blank" rel="noopener">whisper-base-khmer</a> model by sengtha (CC BY-SA 4.0, trained with DDD-Cambodia data), run with Transformers.js.</p>
+    <p>Free mode uses the <a href="https://huggingface.co/Nukthean/krama-asr-khmer-onnx" target="_blank" rel="noopener">Krama ASR</a> Khmer speech model by Nukthean (Apache-2.0), run in your browser with ONNX Runtime Web. The sample clip comes from <a href="https://github.com/MetythornPenn/sdab" target="_blank" rel="noopener">sdab</a> by Metythorn Penn (Apache-2.0).</p>
   </footer>
 </div>
 
@@ -545,8 +548,11 @@ const TARGET_SR = 16000;          // speech models downsample to 16 kHz anyway
 const CHUNK_TARGET = 150;         // seconds per request; shorter clips give tighter timestamps
 const CONCURRENCY = 2;
 const API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models/';
-const LOCAL_MODEL = 'sengtha/whisper-base-khmer';
-const TJS_URL = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.1';
+// Krama ASR (Apache-2.0), pinned to a known revision so an update upstream can't break the page.
+const LOCAL_MODEL_BASE = 'https://huggingface.co/Nukthean/krama-asr-khmer-onnx/resolve/babc41ecce6157039fe5e74bb24fac81bbca19d2/';
+const LOCAL_CACHE = 'kvt-krama-asr-v1';
+const ORT_BASE = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/';
+const ORT_URL = ORT_BASE + 'ort.min.js';
 const CUE_LEN = { short: { dur: 3, chars: 28 }, medium: { dur: 5, chars: 45 }, long: { dur: 8, chars: 70 } };
 
 const EXAMPLE = [
@@ -879,51 +885,191 @@ async function transcribeChunk(samples, sr, o, signal) {
   }
 }
 
-/* ---------- Free on-device engine (Transformers.js in a Web Worker) ---------- */
-// This function is turned into the worker's source; `pipeline` comes from the import added in front of it.
-function workerMain() {
-  let asr = null, device = null;
-  async function load(model, forceWasm) {
-    const devices = [];
-    if (!forceWasm && self.navigator && navigator.gpu) {
-      try { if (await navigator.gpu.requestAdapter()) devices.push('webgpu'); } catch (e) {}
+/* ---------- Free on-device engine (Krama ASR on ONNX Runtime Web, in a Web Worker) ---------- */
+// This function is turned into the worker's source; `ort` comes from the importScripts line added in front of it.
+// It is a port of compute_logmel and _greedy_ctc_decode from krama_onnx.py (Nukthean/krama-asr-khmer-onnx).
+function workerMain(CFG) {
+  const FRAME = 320, HOP = 160, NFFT = 512, NBIN = 257, NMEL = 128, PAD_LEFT = 160, MEL_FLOOR = 0.001;
+  const SR = 16000, FIRST_CLUSTER = 5;
+  let session = null, tokens = null, win = null, melRows = null, fft = null, threads = 1;
+
+  /* Download a file once and keep it in the browser's Cache Storage for next time. */
+  async function cachedBuffer(url, onProgress) {
+    let cache = null;
+    try { if (self.caches) cache = await caches.open(CFG.cacheName); } catch (e) {}
+    if (cache) {
+      try { const hit = await cache.match(url); if (hit) return { buf: await hit.arrayBuffer(), cached: true }; } catch (e) {}
     }
-    devices.push('wasm');
-    let last;
-    for (const d of devices) {
-      try {
-        asr = await pipeline('automatic-speech-recognition', model, {
-          dtype: 'fp32', device: d,
-          progress_callback: p => { if (p.status === 'progress_total') self.postMessage({ type: 'progress', loaded: p.loaded, total: p.total }); }
-        });
-        device = d;
-        return;
-      } catch (e) { last = e; }
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('HTTP ' + res.status + ' for ' + url.split('/').pop());
+    const total = +res.headers.get('Content-Length') || 0;
+    let u8;
+    if (onProgress && res.body && res.body.getReader) {
+      const reader = res.body.getReader(), parts = [];
+      let got = 0, last = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        parts.push(value); got += value.length;
+        const now = Date.now();
+        if (now - last > 250) { last = now; onProgress(got, total); }
+      }
+      u8 = new Uint8Array(got);
+      let o = 0; for (const p of parts) { u8.set(p, o); o += p.length; }
+    } else u8 = new Uint8Array(await res.arrayBuffer());
+    if (cache) { try { await cache.put(url, new Response(u8, { headers: { 'Content-Type': 'application/octet-stream' } })); } catch (e) {} }
+    return { buf: u8.buffer, cached: false };
+  }
+
+  /* Read float32 arrays out of a NumPy .npz file (a zip of .npy files). */
+  async function readNpz(buf) {
+    const dv = new DataView(buf), u8 = new Uint8Array(buf), out = {};
+    let eocd = -1;
+    for (let i = buf.byteLength - 22; i >= Math.max(0, buf.byteLength - 66000); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    if (eocd < 0) throw new Error('bad npz');
+    let n = dv.getUint16(eocd + 10, true), p = dv.getUint32(eocd + 16, true);
+    if (p === 0xFFFFFFFF || n === 0xFFFF) { // zip64 end of central directory
+      const loc = eocd - 20;
+      if (dv.getUint32(loc, true) !== 0x07064b50) throw new Error('bad zip64 npz');
+      const z = Number(dv.getBigUint64(loc + 8, true));
+      n = Number(dv.getBigUint64(z + 32, true)); p = Number(dv.getBigUint64(z + 48, true));
     }
-    throw last;
+    for (let k = 0; k < n; k++) {
+      if (dv.getUint32(p, true) !== 0x02014b50) throw new Error('bad npz entry');
+      const method = dv.getUint16(p + 10, true);
+      let csize = dv.getUint32(p + 20, true), usize = dv.getUint32(p + 24, true);
+      const nlen = dv.getUint16(p + 28, true), xlen = dv.getUint16(p + 30, true), clen = dv.getUint16(p + 32, true);
+      let off = dv.getUint32(p + 42, true);
+      const name = new TextDecoder().decode(u8.subarray(p + 46, p + 46 + nlen));
+      for (let x = p + 46 + nlen, xe = x + xlen; x + 4 <= xe;) { // zip64 sizes live in extra field 0x0001
+        const id = dv.getUint16(x, true), sz = dv.getUint16(x + 2, true);
+        if (id === 1) {
+          let q = x + 4;
+          if (usize === 0xFFFFFFFF) { usize = Number(dv.getBigUint64(q, true)); q += 8; }
+          if (csize === 0xFFFFFFFF) { csize = Number(dv.getBigUint64(q, true)); q += 8; }
+          if (off === 0xFFFFFFFF) { off = Number(dv.getBigUint64(q, true)); q += 8; }
+        }
+        x += 4 + sz;
+      }
+      p += 46 + nlen + xlen + clen;
+      const start = off + 30 + dv.getUint16(off + 26, true) + dv.getUint16(off + 28, true);
+      let data = u8.subarray(start, start + csize);
+      if (method === 8) data = new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+      else if (method !== 0) throw new Error('unsupported npz compression');
+      const major = data[6], hlen = major === 1 ? data[8] | (data[9] << 8) : new DataView(data.buffer, data.byteOffset + 8, 4).getUint32(0, true);
+      const hstart = major === 1 ? 10 : 12, header = new TextDecoder().decode(data.subarray(hstart, hstart + hlen));
+      if (!/<f4/.test(header)) throw new Error('npz array is not float32');
+      const body = data.slice(hstart + hlen);
+      out[name.replace(/\.npy$/, '')] = new Float32Array(body.buffer, 0, body.byteLength >> 2);
+    }
+    return out;
   }
-  async function run(audio) {
-    const out = await asr(audio, { language: 'km', task: 'transcribe' });
-    return (out && out.text) || '';
+
+  function makeFft(n) {
+    const bits = Math.round(Math.log2(n)), rev = new Uint32Array(n), cos = new Float64Array(n / 2), sin = new Float64Array(n / 2);
+    for (let i = 0; i < n; i++) { let r = 0; for (let b = 0, x = i; b < bits; b++, x >>= 1) r = (r << 1) | (x & 1); rev[i] = r; }
+    for (let i = 0; i < n / 2; i++) { cos[i] = Math.cos(-2 * Math.PI * i / n); sin[i] = Math.sin(-2 * Math.PI * i / n); }
+    return { n, rev, cos, sin, re: new Float64Array(n), im: new Float64Array(n) };
   }
+  function runFft(t) {
+    const { n, rev, cos, sin, re, im } = t;
+    for (let i = 0; i < n; i++) { const j = rev[i]; if (j > i) { let a = re[i]; re[i] = re[j]; re[j] = a; a = im[i]; im[i] = im[j]; im[j] = a; } }
+    for (let size = 2; size <= n; size <<= 1) {
+      const half = size >> 1, step = n / size;
+      for (let i = 0; i < n; i += size) for (let j = 0; j < half; j++) {
+        const c = cos[j * step], s = sin[j * step], a = i + j, b = a + half;
+        const tr = re[b] * c - im[b] * s, ti = re[b] * s + im[b] * c;
+        re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti;
+      }
+    }
+  }
+
+  /* Log-mel features exactly as krama_onnx.compute_logmel: 20 ms frames, 10 ms hop, |rfft(512)| @ mel + 0.001, log. */
+  function logmel(wav) {
+    const len = wav.length, padded = len + PAD_LEFT;
+    if (padded < FRAME + 1) return null;
+    const T = Math.floor((padded - (FRAME + 1)) / HOP) + 1;
+    const feats = new Float32Array(T * NMEL), mask = new Uint8Array(T), mag = new Float64Array(NBIN);
+    const { re, im } = fft;
+    for (let t = 0; t < T; t++) {
+      if (!(t * HOP + FRAME < len + PAD_LEFT)) continue; // frames past the end stay zero, like the masked numpy version
+      mask[t] = 1;
+      const o = t * HOP - PAD_LEFT;
+      for (let i = 0; i < FRAME; i++) { const idx = o + i; re[i] = idx >= 0 && idx < len ? wav[idx] * win[i] : 0; im[i] = 0; }
+      re.fill(0, FRAME); im.fill(0, FRAME);
+      runFft(fft);
+      for (let k = 0; k < NBIN; k++) mag[k] = Math.hypot(re[k], im[k]);
+      for (let m = 0, b = t * NMEL; m < NMEL; m++) {
+        const row = melRows[m]; let s = 0;
+        for (let k = row.lo, j = 0; k < row.hi; k++, j++) s += mag[k] * row.w[j];
+        feats[b + m] = Math.log(s + MEL_FLOOR);
+      }
+    }
+    return { feats, mask, T };
+  }
+
+  function to16k(a, sr) {
+    if (sr === SR) return a;
+    const n = Math.max(1, Math.round(a.length * SR / sr)), out = new Float32Array(n), r = sr / SR;
+    for (let i = 0; i < n; i++) { const x = i * r, j = Math.floor(x), f = x - j; out[i] = (a[j] || 0) * (1 - f) + (a[j + 1] || 0) * f; }
+    return out;
+  }
+
+  async function load() {
+    const base = CFG.base;
+    self.postMessage({ type: 'stage', text: 'Loading the speech model…' });
+    const [vocab, npz] = await Promise.all([
+      cachedBuffer(base + 'vocab.json').then(r => JSON.parse(new TextDecoder().decode(r.buf))),
+      cachedBuffer(base + 'logmel_params.npz').then(r => readNpz(r.buf))
+    ]);
+    tokens = vocab.tokens;
+    win = npz.window;
+    const mf = npz.mel_filters; // [257, 128], row-major
+    melRows = [];
+    for (let m = 0; m < NMEL; m++) { // keep only the non-zero part of each mel filter
+      let lo = NBIN, hi = 0;
+      for (let k = 0; k < NBIN; k++) if (mf[k * NMEL + m] !== 0) { if (k < lo) lo = k; hi = k + 1; }
+      if (hi <= lo) { lo = 0; hi = 0; }
+      const w = new Float32Array(hi - lo); for (let k = lo; k < hi; k++) w[k - lo] = mf[k * NMEL + m];
+      melRows.push({ lo, hi, w });
+    }
+    fft = makeFft(NFFT);
+    const enc = await cachedBuffer(base + 'encoder.int8.onnx', (loaded, total) => self.postMessage({ type: 'progress', loaded, total }));
+    self.postMessage({ type: 'stage', text: enc.cached ? 'Starting the speech model saved in this browser…' : 'Starting the speech model…' });
+    ort.env.wasm.wasmPaths = CFG.ortBase;
+    const cores = (self.navigator && navigator.hardwareConcurrency) || 2;
+    threads = self.crossOriginIsolated ? Math.max(1, Math.min(4, Math.floor(cores / 2))) : 1;
+    ort.env.wasm.numThreads = threads;
+    session = await ort.InferenceSession.create(new Uint8Array(enc.buf), { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
+  }
+
+  async function run(audio, sr) {
+    const lm = logmel(to16k(audio, sr || SR));
+    if (!lm) return '';
+    const out = await session.run({
+      input_features: new ort.Tensor('float32', lm.feats, [1, lm.T, NMEL]),
+      feature_mask: new ort.Tensor('bool', lm.mask, [1, lm.T])
+    });
+    const logits = out.logits.data, [, T, V] = out.logits.dims, em = out.encoder_mask.data;
+    let tLen = 0; for (let t = 0; t < T; t++) if (em[t]) tLen++;
+    let text = '', prev = -1;
+    for (let t = 0; t < tLen; t++) { // greedy CTC: best cluster per frame, drop repeats and blanks
+      let best = 0, bv = -Infinity;
+      for (let v = 0, b = t * V; v < V; v++) if (logits[b + v] > bv) { bv = logits[b + v]; best = v; }
+      if (best !== prev && best >= FIRST_CLUSTER && best < tokens.length) text += tokens[best];
+      prev = best;
+    }
+    return text;
+  }
+
   self.onmessage = async e => {
     const m = e.data;
     try {
       if (m.type === 'load') {
-        if (!asr) await load(m.model, false);
-        self.postMessage({ type: 'ready', device });
+        if (!session) await load();
+        self.postMessage({ type: 'ready', device: 'wasm', threads });
       } else if (m.type === 'run') {
-        let text;
-        try { text = await run(m.audio); }
-        catch (err) {
-          if (device !== 'webgpu') throw err;
-          try { if (asr && asr.dispose) await asr.dispose(); } catch (x) {}
-          asr = null;
-          await load(m.model, true); // the graphics card failed; fall back to the processor
-          self.postMessage({ type: 'device', device });
-          text = await run(m.audio);
-        }
-        self.postMessage({ type: 'result', id: m.id, text });
+        self.postMessage({ type: 'result', id: m.id, text: await run(m.audio, m.sr) });
       }
     } catch (err) {
       self.postMessage({ type: 'error', id: m.id, message: String((err && err.message) || err) });
@@ -932,18 +1078,21 @@ function workerMain() {
 }
 function fatalErr(msg) { const e = new Error(msg); e.fatal = true; return e; }
 const Local = {
-  w: null, readyP: null, readyRes: null, readyRej: null, pend: new Map(), id: 0, device: '', onProgress: null,
-  ensure(onProgress) {
-    this.onProgress = onProgress;
+  w: null, readyP: null, readyRes: null, readyRej: null, pend: new Map(), id: 0, device: '', threads: 1, onProgress: null, onStage: null,
+  ensure(onProgress, onStage) {
+    this.onProgress = onProgress; this.onStage = onStage;
     if (this.readyP) return this.readyP;
     if (location.protocol === 'file:') {
       return Promise.reject(fatalErr('Free mode only works when the page is opened from its web address (for example davethesudo.github.io/khmer-voice-to-text), not as a file on your computer.'));
     }
+    if (typeof WebAssembly !== 'object' || typeof Worker !== 'function') {
+      return Promise.reject(fatalErr('This browser cannot run the free speech model. Use a recent Chrome, Edge, Firefox or Safari, or switch to Gemini.'));
+    }
     try {
-      const src = "import { pipeline } from '" + TJS_URL + "';\n(" + workerMain.toString() + ")();";
-      this.w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })), { type: 'module' });
+      const src = "importScripts('" + ORT_URL + "');\n(" + workerMain.toString() + ")(" + JSON.stringify({ base: LOCAL_MODEL_BASE, ortBase: ORT_BASE, cacheName: LOCAL_CACHE }) + ");";
+      this.w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
     } catch (e) {
-      return Promise.reject(fatalErr('This browser cannot run the free speech model. Use a recent Chrome, Edge or Firefox, or switch to Gemini.'));
+      return Promise.reject(fatalErr('This browser cannot run the free speech model. Use a recent Chrome, Edge, Firefox or Safari, or switch to Gemini.'));
     }
     this.readyP = new Promise((res, rej) => { this.readyRes = res; this.readyRej = rej; });
     this.w.onmessage = e => this.msg(e.data);
@@ -951,30 +1100,43 @@ const Local = {
       if (e && e.preventDefault) e.preventDefault();
       this.fail(fatalErr('The free speech model could not start. Check your internet connection and reload the page, or switch to Gemini.'));
     };
-    this.w.postMessage({ type: 'load', model: LOCAL_MODEL });
+    this.w.postMessage({ type: 'load' });
     return this.readyP;
   },
   msg(m) {
     if (m.type === 'progress') { if (this.onProgress) this.onProgress(m); }
-    else if (m.type === 'ready') { this.device = m.device; this.readyRes(m.device); }
-    else if (m.type === 'device') this.device = m.device;
+    else if (m.type === 'stage') { if (this.onStage) this.onStage(m.text); }
+    else if (m.type === 'ready') { this.device = m.device; this.threads = m.threads || 1; this.readyRes(m.device); }
     else if (m.type === 'result') { const p = this.pend.get(m.id); if (p) { this.pend.delete(m.id); p.res(m.text); } }
     else if (m.type === 'error') {
-      if (m.id == null) this.fail(fatalErr('The free speech model could not be downloaded. Check your internet connection and try again. (' + m.message + ')'));
-      else { const p = this.pend.get(m.id); if (p) { this.pend.delete(m.id); p.rej(new Error(m.message)); } }
+      if (m.id == null) {
+        const oom = /memory|allocation|RangeError/i.test(m.message);
+        this.fail(fatalErr(oom
+          ? 'This device ran out of memory loading the free speech model (it needs about 1 GB). Close other tabs and try again, use a computer, or switch to Gemini.'
+          : 'The free speech model could not be loaded. Check your internet connection and try again. (' + m.message + ')'));
+      } else { const p = this.pend.get(m.id); if (p) { this.pend.delete(m.id); p.rej(new Error(m.message)); } }
     }
   },
-  run(samples) {
+  run(samples, sr) {
     const id = ++this.id;
     return new Promise((res, rej) => {
       this.pend.set(id, { res, rej });
-      this.w.postMessage({ type: 'run', id, model: LOCAL_MODEL, audio: samples }, [samples.buffer]);
+      this.w.postMessage({ type: 'run', id, audio: samples, sr }, [samples.buffer]);
     });
   },
   fail(err) { if (this.readyRej) this.readyRej(err); for (const p of this.pend.values()) p.rej(err); this.reset(); },
   abort() { this.fail(new DOMException('Stopped', 'AbortError')); },
   reset() { if (this.w) this.w.terminate(); this.w = null; this.readyP = null; this.readyRes = this.readyRej = null; this.pend.clear(); }
 };
+
+/* The old free model (whisper-base-khmer, ~300 MB) was kept in Transformers.js's cache. Remove just its files. */
+(async () => {
+  try {
+    if (!window.caches || !(await caches.has('transformers-cache'))) return;
+    const c = await caches.open('transformers-cache');
+    for (const req of await c.keys()) if (req.url.includes('sengtha/whisper-base-khmer')) await c.delete(req);
+  } catch (e) {}
+})();
 
 /* ---------- Audio ---------- */
 async function decodeAudio(file) {
@@ -1005,7 +1167,7 @@ async function decodeAudio(file) {
 const $ = id => document.getElementById(id);
 const el = {
   apiKey: $('apiKey'), showKey: $('showKey'), remember: $('rememberKey'),
-  drop: $('drop'), fileInput: $('fileInput'), chooseBtn: $('chooseBtn'), recBtn: $('recBtn'), recLabel: $('recLabel'),
+  drop: $('drop'), fileInput: $('fileInput'), chooseBtn: $('chooseBtn'), recBtn: $('recBtn'), recLabel: $('recLabel'), sampleBtn: $('sampleBtn'),
   fileInfo: $('fileInfo'), fileName: $('fileName'), fileDur: $('fileDur'), fileSub: $('fileSub'), saveRec: $('saveRec'),
   localNote: $('localNote'), geminiOpts: $('geminiOpts'),
   lang: $('lang'), cueLen: $('cueLen'), context: $('context'), model: $('model'), modelCustom: $('modelCustom'),
@@ -1398,6 +1560,22 @@ el.drop.addEventListener('drop', e => { const f = e.dataTransfer && e.dataTransf
 window.addEventListener('dragover', e => e.preventDefault());
 window.addEventListener('drop', e => e.preventDefault());
 
+/* Open audio from a web address: the sample clip, or ?audio=<url> in the page address. */
+async function loadFromUrl(url, name) {
+  if (state.busy) return;
+  setStatus('Opening ' + name + '…');
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const blob = await res.blob();
+    const type = /^(audio|video)\//.test(blob.type) ? blob.type : 'audio/wav';
+    await handleFile(new File([blob], name, { type }));
+  } catch (e) {
+    setStatus('Could not open ' + name + ' (' + e.message + '). The link must point straight to an audio file that allows other sites to load it.', 'err');
+  }
+}
+el.sampleBtn.addEventListener('click', () => loadFromUrl('samples/khmer-sample.wav', 'khmer-sample.wav'));
+
 /* ---------- Recording ---------- */
 let recTimer = 0;
 async function toggleRecord() {
@@ -1407,7 +1585,7 @@ async function toggleRecord() {
     return;
   }
   let stream;
-  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }); }
   catch (e) {
     setStatus(e.name === 'NotAllowedError' ? 'The microphone is blocked. Allow it for this site in your browser settings, then press Record again.' : 'The microphone could not start: ' + e.message, 'err');
     return;
@@ -1443,7 +1621,7 @@ el.saveRec.addEventListener('click', () => { if (state.recBlob) downloadBlob(sta
 function setBusy(b) {
   state.busy = b;
   el.runBtn.disabled = b; el.runBtn.textContent = b ? 'Transcribing…' : 'Transcribe';
-  el.recBtn.disabled = b; el.fileInput.disabled = b; el.srtInput.disabled = b;
+  el.recBtn.disabled = b; el.fileInput.disabled = b; el.srtInput.disabled = b; el.sampleBtn.disabled = b;
   el.chooseBtn.style.pointerEvents = b ? 'none' : ''; el.openSrtBtn.style.pointerEvents = b ? 'none' : '';
   el.list.inert = b; el.addBtn.disabled = b; el.clearBtn.disabled = b;
   el.progress.hidden = !b; el.runExtra.hidden = false; el.cancelBtn.hidden = !b;
@@ -1511,7 +1689,7 @@ async function runTranscription(retry) {
     }
     setBar(done / total);
     const left = done >= 3 ? ((Date.now() - t0) / done) * (total - done) / 1000 : NaN;
-    return 'Transcribing on this device ' + (Local.device === 'webgpu' ? '(graphics card)' : '(processor)') + '… ' + done + ' of ' + total + ' lines' + fmtLeft(left);
+    return 'Transcribing on this device… ' + done + ' of ' + total + ' lines' + fmtLeft(left);
   };
 
   if (engine === 'local') {
@@ -1519,10 +1697,10 @@ async function runTranscription(retry) {
     setStatus('Loading the free Khmer speech model…');
     try {
       await Local.ensure(p => {
-        if (!p.total) return;
+        if (!p.total) { setStatus('Downloading the speech model (first time only): ' + Math.round(p.loaded / 1048576) + ' MB'); return; }
         setBar(p.loaded / p.total);
         setStatus('Downloading the speech model (first time only): ' + Math.round((p.loaded / p.total) * 100) + '% of ' + Math.round(p.total / 1048576) + ' MB');
-      });
+      }, text => { setBar(null); setStatus(text); });
     } catch (e) {
       if (!ac.signal.aborted) fatal = e.fatal ? e : fatalErr(e.message);
     }
@@ -1533,7 +1711,7 @@ async function runTranscription(retry) {
       const idx = todo[ptr++], [a, b] = state.chunks[idx], sr = state.sr;
       try {
         if (engine === 'local') {
-          const text = cleanText(await Local.run(state.pcm.slice(a, b)));
+          const text = cleanText(await Local.run(state.pcm.slice(a, b), sr));
           state.results[idx] = text ? [{ start: a / sr, end: b / sr, text }] : [];
         } else {
           const list = await transcribeChunk(state.pcm.subarray(a, b), sr, o, ac.signal);
@@ -1566,7 +1744,7 @@ async function runTranscription(retry) {
   else if (state.cancelled) setStatus('Stopped. Kept ' + state.cues.length + ' cues so far.' + (miss.length ? ' ' + miss.length + ' ' + unit + ' still to do.' : ''));
   else if (miss.length) setStatus(miss.length + ' of ' + state.chunks.length + ' ' + unit + ' did not finish. ' + lastError, 'err');
   else if (!state.cues.length) setStatus('No speech was found in this audio.', 'err');
-  else if (engine === 'local') setStatus('Done: ' + state.cues.length + ' cues. The free model makes more spelling mistakes than Gemini, so read through the text before you export.', 'done');
+  else if (engine === 'local') setStatus('Done: ' + state.cues.length + ' cues. Read through the text before you export: names and English words are where the free model slips most.', 'done');
   else setStatus('Done: ' + state.cues.length + ' cues from ' + fmtShort(state.duration) + ' of audio. Play them to check the timing, then export.', 'done');
 }
 el.runBtn.addEventListener('click', () => runTranscription(false));
@@ -1627,6 +1805,8 @@ if (saved && !saved.example && Array.isArray(saved.cues) && saved.cues.length) {
 }
 renderCues();
 setPlayIcon(false);
+const linkedAudio = new URLSearchParams(location.search).get('audio');
+if (linkedAudio) loadFromUrl(linkedAudio, decodeURIComponent(linkedAudio.split(/[?#]/)[0].split('/').pop() || '') || 'linked-audio');
 
 // Expose pure helpers for testing in the console.
 window.KhmerVTT = { parseTime, fmtSrt, fmtClock, wrapText, buildSrt, parseSrt, planChunks, normalizeChunk, parseResponse, encodeWav, glen, speechSegments, cleanText };
