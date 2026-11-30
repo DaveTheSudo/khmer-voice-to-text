@@ -1,7 +1,9 @@
 <!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>Reader test</title></head>
 <body><button id="go">Run tests</button> <button id="old">Try old whole-file decode on 2h MP3</button>
+<button id="app">Open the app with the 2h MP3</button> <button id="appm4a">… with the 2h M4A</button>
 <pre id="log">ready</pre>
+<iframe id="fr" style="width:1000px;height:1400px;border:1px solid #888" hidden></iframe>
 <script>
 const ASSETS = 'https://raw.githubusercontent.com/DaveTheSudo/khmer-voice-to-text/test-assets/';
 const L = document.getElementById('log');
@@ -108,6 +110,20 @@ document.getElementById('go').onclick = async () => {
     log('ALL DONE');
   } catch (e) { log('ERROR', e && e.stack || e); }
 };
+async function openApp(name) {
+  const fr = document.getElementById('fr'); fr.hidden = false;
+  log('downloading ' + name + '…');
+  const f = await getFile(name);
+  fr.src = 'index.html';
+  await new Promise(r => fr.onload = r);
+  await new Promise(r => setTimeout(r, 1500));
+  log('handing ' + name + ' (' + (f.size / 1048576).toFixed(1) + ' MB) to the app');
+  const t0 = performance.now();
+  await fr.contentWindow.handleFile(f);
+  log('app finished reading in ' + ((performance.now() - t0) / 1000).toFixed(1) + ' s');
+}
+document.getElementById('app').onclick = () => openApp('long-120min.mp3').catch(e => log('ERROR', e));
+document.getElementById('appm4a').onclick = () => openApp('long-120min.m4a').catch(e => log('ERROR', e));
 document.getElementById('old').onclick = async () => {
   try {
     await setup();
