@@ -1464,7 +1464,7 @@ function makeKhmerSpell() {
       for (const o of found) {
         let grp = taken.find(g => o.from < g.to && o.to > g.from);
         if (!grp) { grp = { from: o.from, to: o.to, list: [] }; taken.push(grp); }
-        if (!grp.list.some(x => x.word === o.word && x.from === o.from && x.to === o.to) && grp.list.length < 6) grp.list.push(o);
+        if (!grp.list.some(x => x.word === o.word && x.from === o.from && x.to === o.to)) grp.list.push(o);
       }
       // Unknown stretches with no good suggestion are still flagged
       for (let s = 0; s < segs.length; s++) {
@@ -1478,13 +1478,16 @@ function makeKhmerSpell() {
         s = e;
       }
       for (const g of taken) {
-        const top = g.list[0], second = g.list[1];
+        const top = g.list[0], second = g.list.find(o => o !== top && o.word !== top.word);
         // Fix automatically only a clear, like-for-like slip: same number of clusters, small edit,
         // and much better than the next suggestion. Anything else is only underlined.
         const nCl = w => clusters(w, 0, w.length).length;
         const auto = !!top && top.gain >= 8 && top.d <= 1.5 && top.piece.length >= 3 &&
           nCl(top.piece) === nCl(top.word) && (!second || top.gain - second.gain >= 3);
-        issues.push({ start: g.from, end: g.to, text: text.slice(g.from, g.to), suggestions: g.list, auto });
+        // Shown order: best explanation first, but fixes that drop whole syllables go last
+        const nCl2 = w => clusters(w, 0, w.length).length;
+        const shown = g.list.slice(0, 8).sort((x, y) => (Math.max(0, nCl2(x.piece) - nCl2(x.word)) - Math.max(0, nCl2(y.piece) - nCl2(y.word))) || (y.gain - x.gain)).slice(0, 6);
+        issues.push({ start: g.from, end: g.to, text: text.slice(g.from, g.to), suggestions: auto ? [top, ...shown.filter(o => o !== top)].slice(0, 6) : shown, auto });
       }
     }
     return issues.sort((x, y) => x.start - y.start);
@@ -1760,7 +1763,7 @@ function spellRow(c) {
     if (it.suggestions.length) {
       const arrow = document.createElement('span'); arrow.className = 'sp-arrow'; arrow.textContent = '→';
       item.append(arrow);
-      it.suggestions.slice(0, 5).forEach((sg, k) => {
+      it.suggestions.slice(0, 6).forEach((sg, k) => {
         const b = document.createElement('button');
         b.type = 'button'; b.className = 'sp-sug' + (k === 0 && it.auto ? ' best' : ''); b.lang = 'km';
         b.textContent = sg.word;
