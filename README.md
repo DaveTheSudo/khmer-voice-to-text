@@ -41,4 +41,4 @@ The spelling check uses the Khmer word list in `spell/`, built from [khmerlbdict
 
 Voice clean-up uses [DeepFilterNet3](https://github.com/Rikorose/DeepFilterNet) by Hendrik Schröter et al. (MIT or Apache-2.0), in the streaming ONNX form exported with torchDF, from the [kimtos-labs/denoiser-dfn3](https://huggingface.co/kimtos-labs/denoiser-dfn3) mirror.
 
-The sample clips in `samples/` come from (`khmer-sample-noisy.wav` adds synthetic noise to the same clip) [sdab](https://github.com/MetythornPenn/sdab) by Metythorn Penn (Apache-2.0).
+The sample clips in `samples/` come from [sdab](https://github.com/MetythornPenn/sdab) by Metythorn Penn (Apache-2.0); `khmer-sample-noisy.wav` is the same clip with synthetic noise added.

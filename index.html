@@ -1307,8 +1307,17 @@ function denoiseWorkerMain(CFG) {
         states: new ort.Tensor('float32', states, [STATES]),
         atten_lim_db: lim
       });
-      out.set(r.enhanced_audio_frame.data, f * HOP);
-      states = r.out_states.data;
+      // Pick outputs by size (the audio frame has 480 values, the state 45,304), whatever their names
+      let frame = null, next = null;
+      for (const k of session.outputNames) {
+        const v = r[k] && r[k].data;
+        if (!v) continue;
+        if (v.length === HOP && !frame) frame = v;
+        else if (v.length === STATES) next = v;
+      }
+      if (!frame || !next) throw new Error('unexpected model outputs: ' + session.outputNames.join(', '));
+      out.set(frame, f * HOP);
+      states = next;
       if (f % 200 === 0) self.postMessage({ type: 'progress', done: f, total: frames });
     }
     return out.slice(HOP, HOP + n);
