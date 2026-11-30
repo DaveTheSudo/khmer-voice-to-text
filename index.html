@@ -196,7 +196,14 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
 .drop .km { color: var(--muted); font-size: 13.5px; }
 .drop .btn-row { justify-content: center; margin-top: 8px; }
 .formats { font: 400 11px/1.4 var(--font-mono); color: var(--muted); letter-spacing: .02em; }
-.btn.sample-btn { color: var(--accent); font-weight: 500; text-decoration: underline; text-underline-offset: 2px; padding: 4px 8px; }
+.btn.sample-btn { color: var(--accent); font-weight: 500; text-decoration: underline; text-underline-offset: 2px; padding: 2px 4px; }
+.samples { font-size: 13px; color: var(--muted); }
+.clean { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--line); padding-top: 14px; }
+.clean-head { display: flex; align-items: baseline; gap: 8px; }
+.clean-row { display: flex; gap: 8px; }
+.clean-row select { width: auto; flex: 1; }
+.clean-result { display: flex; flex-direction: column; gap: 10px; }
+.clean-result audio { width: 100%; }
 .btn.sample-btn:hover { color: var(--accent); filter: brightness(1.15); }
 
 .fileinfo { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: center; font-size: 13.5px; }
@@ -352,7 +359,7 @@ footer { color: var(--muted); font-size: 13px; max-width: 70ch; display: flex; f
             <label class="btn" for="fileInput" id="chooseBtn">Choose file</label>
             <button class="btn rec" id="recBtn" type="button" aria-pressed="false"><span class="dot"></span><span id="recLabel">Record</span></button>
           </div>
-          <button class="btn small ghost sample-btn" id="sampleBtn" type="button">or try a 7-second Khmer sample</button>
+          <p class="samples">or try a 7-second Khmer sample: <button class="btn small ghost sample-btn" id="sampleBtn" type="button">clear</button> · <button class="btn small ghost sample-btn" id="sampleNoisyBtn" type="button">noisy</button></p>
           <p class="formats">MP3 · WAV · M4A · OGG · MP4 · MOV · WEBM</p>
           <input type="file" id="fileInput" accept="audio/*,video/*,.mp3,.wav,.m4a,.aac,.ogg,.opus,.flac,.webm,.mp4,.mov,.m4v,.mkv" hidden>
         </div>
@@ -362,6 +369,28 @@ footer { color: var(--muted); font-size: 13px; max-width: 70ch; display: flex; f
           <span class="sub" id="fileSub"></span>
         </div>
         <button class="btn small" id="saveRec" type="button" hidden>Save recording</button>
+        <div class="clean" id="cleanBox" hidden>
+          <div class="clean-head"><span class="label">Clean up the voice</span><span class="opt">optional</span></div>
+          <p class="hint">Removes background noise such as fans, traffic, wind and hum, on this device (DeepFilterNet, about 16 MB the first time). Download the result for your video editor.</p>
+          <div class="clean-row">
+            <select id="cleanStrength" aria-label="How much noise to remove">
+              <option value="0">Strong</option>
+              <option value="18" selected>Medium</option>
+              <option value="9">Light</option>
+            </select>
+            <button class="btn small" id="cleanBtn" type="button">Clean up voice</button>
+          </div>
+          <div class="progress" id="cleanProg" hidden><span></span></div>
+          <p class="status" id="cleanStatus" role="status" aria-live="polite"></p>
+          <div class="clean-result" id="cleanResult" hidden>
+            <audio id="cleanAudio" controls preload="auto"></audio>
+            <div class="btn-row">
+              <button class="btn small" id="cleanDl" type="button">Download cleaned .wav</button>
+            </div>
+            <label class="check"><input type="checkbox" id="useClean"> Transcribe the cleaned voice instead</label>
+            <p class="hint">The speech model was trained on everyday noisy audio, so try both: cleaning can help with loud noise but sometimes makes small mistakes worse.</p>
+          </div>
+        </div>
       </div>
 
       <div class="panel">
@@ -523,7 +552,7 @@ footer { color: var(--muted); font-size: 13px; max-width: 70ch; display: flex; f
   <footer>
     <p>AI timestamps are close but not exact. Play each cue with ▶ and nudge it with the start and end buttons before you export.</p>
     <p>In Free mode your audio stays on your device. In Gemini mode it goes straight from this page to Google using your own key. Subtitles are saved only in this browser.</p>
-    <p>Free mode uses the <a href="https://huggingface.co/Nukthean/krama-asr-khmer-onnx" target="_blank" rel="noopener">Krama ASR</a> Khmer speech model by Nukthean (Apache-2.0), run in your browser with ONNX Runtime Web. The sample clip comes from <a href="https://github.com/MetythornPenn/sdab" target="_blank" rel="noopener">sdab</a> by Metythorn Penn (Apache-2.0). The spelling check uses the Khmer word list from <a href="https://github.com/silnrsi/khmerlbdict" target="_blank" rel="noopener">khmerlbdict</a> by SIL (MIT).</p>
+    <p>Free mode uses the <a href="https://huggingface.co/Nukthean/krama-asr-khmer-onnx" target="_blank" rel="noopener">Krama ASR</a> Khmer speech model by Nukthean (Apache-2.0), run in your browser with ONNX Runtime Web. The sample clip comes from <a href="https://github.com/MetythornPenn/sdab" target="_blank" rel="noopener">sdab</a> by Metythorn Penn (Apache-2.0). Voice clean-up uses <a href="https://github.com/Rikorose/DeepFilterNet" target="_blank" rel="noopener">DeepFilterNet3</a> by Hendrik Schröter et al. (MIT/Apache-2.0). The spelling check uses the Khmer word list from <a href="https://github.com/silnrsi/khmerlbdict" target="_blank" rel="noopener">khmerlbdict</a> by SIL (MIT).</p>
   </footer>
 </div>
 
@@ -574,6 +603,9 @@ const LOCAL_MODEL_BASE = 'https://huggingface.co/Nukthean/krama-asr-khmer-onnx/r
 const LOCAL_CACHE = 'kvt-krama-asr-v1';
 const ORT_BASE = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/';
 const ORT_URL = ORT_BASE + 'ort.min.js';
+// DeepFilterNet3 streaming ONNX (torchDF export), pinned mirror
+const DENOISE_URL = 'https://huggingface.co/kimtos-labs/denoiser-dfn3/resolve/888f33c41851d7168ae31c3637c323b9e2f3c2a4/denoiser_model.onnx';
+const DENOISE_CACHE = 'kvt-dfn3-v1';
 const CUE_LEN = { short: { dur: 3, chars: 28 }, medium: { dur: 5, chars: 45 }, long: { dur: 8, chars: 70 } };
 
 const EXAMPLE = [
@@ -1242,6 +1274,101 @@ const Local = {
   } catch (e) {}
 })();
 
+/* ---------- Voice clean-up: DeepFilterNet3 (MIT/Apache-2.0) streaming ONNX, in a Web Worker ----------
+   48 kHz mono, 480-sample frames with a 45,304-value recurrent state, as in torchDF's
+   streaming pipeline (grazder/DeepFilterNet): pad the end by one FFT (960) plus whatever makes
+   the length a multiple of 480, run every frame, then drop the first 480 output samples. */
+function denoiseWorkerMain(CFG) {
+  const HOP = 480, FFT = 960, STATES = 45304;
+  let session = null;
+  async function load() {
+    let cache = null, buf = null;
+    try { if (self.caches) cache = await caches.open(CFG.cacheName); } catch (e) {}
+    if (cache) { try { const hit = await cache.match(CFG.url); if (hit) buf = await hit.arrayBuffer(); } catch (e) {} }
+    if (!buf) {
+      const res = await fetch(CFG.url);
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      buf = await res.arrayBuffer();
+      if (cache) { try { await cache.put(CFG.url, new Response(buf.slice(0))); } catch (e) {} }
+    }
+    ort.env.wasm.wasmPaths = CFG.ortBase;
+    ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.max(1, Math.min(4, ((self.navigator && navigator.hardwareConcurrency) || 2) >> 1)) : 1;
+    session = await ort.InferenceSession.create(new Uint8Array(buf), { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
+  }
+  async function run(audio, atten) {
+    const n = audio.length, extra = (HOP - n % HOP) % HOP, total = n + extra + FFT;
+    const x = new Float32Array(total); x.set(audio);
+    const out = new Float32Array(total), frames = total / HOP;
+    let states = new Float32Array(STATES);
+    const lim = new ort.Tensor('float32', new Float32Array([atten]), []);
+    for (let f = 0; f < frames; f++) {
+      const r = await session.run({
+        input_frame: new ort.Tensor('float32', x.subarray(f * HOP, (f + 1) * HOP), [HOP]),
+        states: new ort.Tensor('float32', states, [STATES]),
+        atten_lim_db: lim
+      });
+      out.set(r.enhanced_audio_frame.data, f * HOP);
+      states = r.out_states.data;
+      if (f % 200 === 0) self.postMessage({ type: 'progress', done: f, total: frames });
+    }
+    return out.slice(HOP, HOP + n);
+  }
+  self.onmessage = async e => {
+    const m = e.data;
+    try {
+      if (!session) { self.postMessage({ type: 'stage', text: 'Loading the clean-up model…' }); await load(); }
+      const res = await run(m.audio, m.atten);
+      self.postMessage({ type: 'result', audio: res }, [res.buffer]);
+    } catch (err) {
+      self.postMessage({ type: 'error', message: String((err && err.message) || err) });
+    }
+  };
+}
+const Denoise = {
+  w: null,
+  run(audio, atten, onMsg) {
+    return new Promise((resolve, reject) => {
+      if (!this.w) {
+        const src = "importScripts('" + ORT_URL + "');\n(" + denoiseWorkerMain.toString() + ")(" +
+          JSON.stringify({ url: DENOISE_URL, ortBase: ORT_BASE, cacheName: DENOISE_CACHE }) + ");";
+        this.w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+      }
+      this.w.onmessage = e => {
+        const m = e.data;
+        if (m.type === 'result') resolve(m.audio);
+        else if (m.type === 'error') { this.stop(); reject(new Error(m.message)); }
+        else onMsg(m);
+      };
+      this.w.onerror = ev => { if (ev && ev.preventDefault) ev.preventDefault(); this.stop(); reject(new Error('The clean-up model could not start.')); };
+      this.w.postMessage({ audio, atten }, [audio.buffer]);
+    });
+  },
+  stop() { if (this.w) this.w.terminate(); this.w = null; }
+};
+
+/* Decode a file at a given sample rate (mono), or resample PCM between rates. */
+async function decodeAt(file, rate) {
+  const AC = window.AudioContext || window.webkitAudioContext, ctx = new AC();
+  let decoded;
+  try {
+    decoded = await new Promise((res, rej) => { const p = ctx.decodeAudioData(file instanceof ArrayBuffer ? file : file, res, rej); if (p && p.then) p.then(res, rej); });
+  } finally { if (ctx.close) ctx.close(); }
+  return renderAt(decoded, rate);
+}
+async function renderAt(buffer, rate) {
+  const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  const off = new OAC(1, Math.max(1, Math.ceil(buffer.duration * rate)), rate);
+  const src = off.createBufferSource(); src.buffer = buffer; src.connect(off.destination); src.start();
+  return (await off.startRendering()).getChannelData(0);
+}
+async function resamplePcm(pcm, from, to) {
+  if (from === to) return pcm;
+  const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  const b = new OAC(1, 1, from).createBuffer(1, pcm.length, from);
+  b.copyToChannel(pcm, 0);
+  return renderAt(b, to);
+}
+
 /* ---------- Audio ---------- */
 async function decodeAudio(file) {
   const ab = await file.arrayBuffer();
@@ -1517,6 +1644,9 @@ const $ = id => document.getElementById(id);
 const el = {
   apiKey: $('apiKey'), showKey: $('showKey'), remember: $('rememberKey'),
   drop: $('drop'), fileInput: $('fileInput'), chooseBtn: $('chooseBtn'), recBtn: $('recBtn'), recLabel: $('recLabel'), sampleBtn: $('sampleBtn'),
+  sampleNoisyBtn: $('sampleNoisyBtn'), cleanBox: $('cleanBox'), cleanStrength: $('cleanStrength'), cleanBtn: $('cleanBtn'),
+  cleanProg: $('cleanProg'), cleanStatus: $('cleanStatus'), cleanResult: $('cleanResult'), cleanAudio: $('cleanAudio'),
+  cleanDl: $('cleanDl'), useClean: $('useClean'),
   fileInfo: $('fileInfo'), fileName: $('fileName'), fileDur: $('fileDur'), fileSub: $('fileSub'), saveRec: $('saveRec'),
   localNote: $('localNote'), geminiOpts: $('geminiOpts'), localOpts: $('localOpts'), localAcc: $('localAcc'),
   lang: $('lang'), cueLen: $('cueLen'), context: $('context'), model: $('model'), modelCustom: $('modelCustom'),
@@ -1992,6 +2122,7 @@ async function handleFile(file, fromRecording) {
   }
   state.file = file; state.pcm = null; state.duration = 0; state.chunks = []; state.results = [];
   el.retryBtn.hidden = true; el.runExtra.hidden = true;
+  resetClean(); el.cleanBox.hidden = true;
   loadMedia(file);
   el.fileInfo.hidden = false;
   el.fileName.textContent = file.name;
@@ -2010,6 +2141,7 @@ async function handleFile(file, fromRecording) {
     el.fileSub.textContent = (file.size / 1048576).toFixed(1) + ' MB';
     el.wave.hidden = false; el.waveEmpty.hidden = true;
     sizeWave(); updatePlayhead(true);
+    el.cleanBox.hidden = false;
     setStatus('Ready. Press Transcribe in step 2.');
   } catch (e) {
     if (state.file !== file) return;
@@ -2040,6 +2172,65 @@ async function loadFromUrl(url, name) {
   }
 }
 el.sampleBtn.addEventListener('click', () => loadFromUrl('samples/khmer-sample.wav', 'khmer-sample.wav'));
+el.sampleNoisyBtn.addEventListener('click', () => loadFromUrl('samples/khmer-sample-noisy.wav', 'khmer-sample-noisy.wav'));
+
+/* ---------- Clean up the voice ---------- */
+function resetClean() {
+  Denoise.stop();
+  state.cleanPcm = null; state.clean48 = null; state.srcPcm = null; state.cleaning = false;
+  if (state.cleanUrl) URL.revokeObjectURL(state.cleanUrl);
+  state.cleanUrl = '';
+  el.cleanAudio.removeAttribute('src');
+  el.cleanResult.hidden = true; el.cleanProg.hidden = true; el.useClean.checked = false;
+  el.cleanStatus.textContent = ''; el.cleanStatus.className = 'status';
+  el.cleanBtn.disabled = false; el.cleanBtn.textContent = 'Clean up voice';
+}
+function cleanStatus(msg, kind) { el.cleanStatus.textContent = msg || ''; el.cleanStatus.className = 'status' + (kind ? ' ' + kind : ''); }
+el.cleanBtn.addEventListener('click', async () => {
+  if (state.cleaning) { resetClean(); cleanStatus('Stopped.'); el.cleanBox.hidden = !state.pcm; return; }
+  if (!state.file || !state.pcm) return;
+  const file = state.file, atten = +el.cleanStrength.value;
+  state.cleaning = true; el.cleanBtn.textContent = 'Stop';
+  el.cleanProg.hidden = false; el.cleanResult.hidden = true;
+  const bar = el.cleanProg.firstElementChild;
+  el.cleanProg.classList.add('indeterminate'); bar.style.width = '';
+  cleanStatus('Reading the audio at full quality…');
+  const t0 = Date.now();
+  try {
+    const pcm48 = await decodeAt(await file.arrayBuffer(), 48000);
+    if (state.file !== file || !state.cleaning) return;
+    const dur = pcm48.length / 48000;
+    const out = await Denoise.run(new Float32Array(pcm48), atten, m => {
+      if (m.type === 'stage') cleanStatus(m.text);
+      else if (m.type === 'progress') {
+        el.cleanProg.classList.remove('indeterminate');
+        bar.style.width = Math.round(m.done / m.total * 100) + '%';
+        cleanStatus('Cleaning… ' + fmtShort(m.done / m.total * dur) + ' of ' + fmtShort(dur));
+      }
+    });
+    if (state.file !== file || !state.cleaning) return;
+    state.clean48 = out;
+    state.cleanPcm = await resamplePcm(out, 48000, state.sr);
+    if (state.cleanUrl) URL.revokeObjectURL(state.cleanUrl);
+    state.cleanUrl = URL.createObjectURL(new Blob([encodeWav(out, 48000)], { type: 'audio/wav' }));
+    el.cleanAudio.src = state.cleanUrl;
+    el.cleanResult.hidden = false;
+    cleanStatus('Done in ' + Math.max(1, Math.round((Date.now() - t0) / 1000)) + ' s. Listen below, then download it or transcribe it.', 'done');
+  } catch (e) {
+    if (state.file === file) cleanStatus('The clean-up did not work: ' + e.message, 'err');
+  } finally {
+    if (state.file === file) {
+      state.cleaning = false; el.cleanBtn.textContent = 'Clean up again'; el.cleanBtn.disabled = false;
+      el.cleanProg.hidden = true; el.cleanProg.classList.remove('indeterminate');
+    }
+  }
+});
+el.cleanDl.addEventListener('click', () => {
+  if (!state.cleanUrl) return;
+  const a = document.createElement('a');
+  a.href = state.cleanUrl; a.download = baseName() + '-clean.wav';
+  document.body.appendChild(a); a.click(); a.remove();
+});
 
 /* ---------- Recording ---------- */
 let recTimer = 0;
@@ -2087,6 +2278,7 @@ function setBusy(b) {
   state.busy = b;
   el.runBtn.disabled = b; el.runBtn.textContent = b ? 'Transcribing…' : 'Transcribe';
   el.recBtn.disabled = b; el.fileInput.disabled = b; el.srtInput.disabled = b; el.sampleBtn.disabled = b;
+  el.sampleNoisyBtn.disabled = b; el.cleanBtn.disabled = b; el.useClean.disabled = b;
   el.chooseBtn.style.pointerEvents = b ? 'none' : ''; el.openSrtBtn.style.pointerEvents = b ? 'none' : '';
   el.list.inert = b; el.addBtn.disabled = b; el.clearBtn.disabled = b;
   el.progress.hidden = !b; el.runExtra.hidden = false; el.cancelBtn.hidden = !b;
@@ -2129,9 +2321,10 @@ async function runTranscription(retry) {
   if (!retry) {
     if (!state.example && state.cues.length && !window.confirm('Replace your current subtitles with a new transcript?')) return;
     const len = CUE_LEN[el.cueLen.value] || CUE_LEN.medium, sr = state.sr;
+    state.srcPcm = el.useClean.checked && state.cleanPcm ? state.cleanPcm : state.pcm;
     state.chunks = engine === 'local'
-      ? speechSegments(state.pcm, sr, len.dur).map(([s, e]) => [Math.round(s * sr), Math.round(e * sr)])
-      : planChunks(state.pcm, sr);
+      ? speechSegments(state.srcPcm, sr, len.dur).map(([s, e]) => [Math.round(s * sr), Math.round(e * sr)])
+      : planChunks(state.srcPcm, sr);
     state.results = state.chunks.map(() => null);
     state.engineUsed = engine;
     if (!state.chunks.length) { state.cues = []; state.example = false; renderCues(); setStatus('No speech was found in this audio.', 'err'); return; }
@@ -2176,10 +2369,10 @@ async function runTranscription(retry) {
       const idx = todo[ptr++], [a, b] = state.chunks[idx], sr = state.sr;
       try {
         if (engine === 'local') {
-          const text = cleanText(await Local.run(state.pcm.slice(a, b), sr, el.localAcc.value === 'best'));
+          const text = cleanText(await Local.run((state.srcPcm || state.pcm).slice(a, b), sr, el.localAcc.value === 'best'));
           state.results[idx] = text ? [{ start: a / sr, end: b / sr, text }] : [];
         } else {
-          const list = await transcribeChunk(state.pcm.subarray(a, b), sr, o, ac.signal);
+          const list = await transcribeChunk((state.srcPcm || state.pcm).subarray(a, b), sr, o, ac.signal);
           state.results[idx] = normalizeChunk(list, a / sr, (b - a) / sr);
         }
       } catch (e) {

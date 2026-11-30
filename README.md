@@ -12,6 +12,7 @@
   - **Gemini**: more accurate, using your own Google Gemini API key. Long files are sent in parts of about 2½ minutes, cut at quiet moments.
 - Edit every cue: play it, set its start or end to the playhead, merge, delete, or add cues by hand.
 - Spelling check: words that aren't in the Khmer dictionary are underlined under each cue, with suggested fixes to click. **Fix obvious spellings** applies only the clear, like-for-like fixes (with Undo), and **it's correct** adds a word to your own dictionary in the browser.
+- Clean up the voice: remove background noise (fans, traffic, wind, hum) on your device with DeepFilterNet3, listen to the result, download it as a .wav for your video editor, or transcribe the cleaned voice instead.
 - Free mode has two settings: **Best** (beam search plus the model's decoder, a little more accurate) and **Fast**.
 - Export `.srt` or `.txt`, or copy the SRT. Options to split long cues into two lines at Khmer word breaks, shift all times, and add a UTF-8 marker for Windows players.
 - Open an existing `.srt` file to keep editing it.
@@ -38,4 +39,6 @@ Free mode uses [Krama ASR](https://huggingface.co/Nukthean/krama-asr-khmer-onnx)
 
 The spelling check uses the Khmer word list in `spell/`, built from [khmerlbdict](https://github.com/silnrsi/khmerlbdict) by SIL (MIT, see `spell/LICENSE-khmerlbdict.txt`).
 
-The sample clip in `samples/` comes from [sdab](https://github.com/MetythornPenn/sdab) by Metythorn Penn (Apache-2.0).
+Voice clean-up uses [DeepFilterNet3](https://github.com/Rikorose/DeepFilterNet) by Hendrik Schröter et al. (MIT or Apache-2.0), in the streaming ONNX form exported with torchDF, from the [kimtos-labs/denoiser-dfn3](https://huggingface.co/kimtos-labs/denoiser-dfn3) mirror.
+
+The sample clips in `samples/` come from (`khmer-sample-noisy.wav` adds synthetic noise to the same clip) [sdab](https://github.com/MetythornPenn/sdab) by Metythorn Penn (Apache-2.0).
