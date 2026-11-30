@@ -7,6 +7,7 @@
 ## What it does
 
 - Upload an audio or video file (MP3, WAV, M4A, OGG, MP4, MOV, WEBM), record from the microphone, or try the built-in 7-second Khmer sample.
+  Long recordings (2 hours and more) in MP3, WAV, M4A, MP4 or MOV are read a few minutes at a time, so they don't run out of memory; MP4/M4A/MOV use the browser's own decoder (WebCodecs, in Chrome, Edge and recent Safari and Firefox) with [mp4box.js](https://github.com/gpac/mp4box.js) (BSD-3-Clause).
 - Two ways to transcribe:
   - **Free** (default): the [Krama ASR](https://huggingface.co/Nukthean/krama-asr-khmer-onnx) Khmer speech model runs in your own browser. No key, no sign-up, and the audio never leaves your device. The page finds the pauses in the speech, so each subtitle starts and ends where someone actually speaks.
   - **Gemini**: more accurate, using your own Google Gemini API key. Long files are sent in parts of about 2½ minutes, cut at quiet moments.
