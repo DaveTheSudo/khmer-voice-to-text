@@ -1295,17 +1295,20 @@ function denoiseWorkerMain(CFG) {
     ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.max(1, Math.min(4, ((self.navigator && navigator.hardwareConcurrency) || 2) >> 1)) : 1;
     session = await ort.InferenceSession.create(new Uint8Array(buf), { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
   }
-  async function run(audio, atten) {
-    const n = audio.length, extra = (HOP - n % HOP) % HOP, total = n + extra + FFT;
-    const x = new Float32Array(total); x.set(audio);
-    const out = new Float32Array(total), frames = total / HOP;
-    let states = new Float32Array(STATES);
-    const lim = new ort.Tensor('float32', new Float32Array([atten]), []);
-    for (let f = 0; f < frames; f++) {
+  // Streaming: 'begin' resets, each 'push' returns the cleaned audio so far, 'finish' the rest.
+  // The output is delayed by one hop inside the model; that hop is dropped so it lines up.
+  let st = null;
+  function begin(atten) {
+    st = { states: new Float32Array(STATES), carry: new Float32Array(0), skip: HOP, nIn: 0, nOut: 0,
+           lim: new ort.Tensor('float32', new Float32Array([atten]), []) };
+  }
+  async function frames(x) {
+    const out = new Float32Array(x.length), n = x.length / HOP;
+    for (let f = 0; f < n; f++) {
       const r = await session.run({
         input_frame: new ort.Tensor('float32', x.subarray(f * HOP, (f + 1) * HOP), [HOP]),
-        states: new ort.Tensor('float32', states, [STATES]),
-        atten_lim_db: lim
+        states: new ort.Tensor('float32', st.states, [STATES]),
+        atten_lim_db: st.lim
       });
       // Pick outputs by size (the audio frame has 480 values, the state 45,304), whatever their names
       let frame = null, next = null;
@@ -1317,42 +1320,69 @@ function denoiseWorkerMain(CFG) {
       }
       if (!frame || !next) throw new Error('unexpected model outputs: ' + session.outputNames.join(', '));
       out.set(frame, f * HOP);
-      states = next;
-      if (f % 200 === 0) self.postMessage({ type: 'progress', done: f, total: frames });
+      st.states = next;
     }
-    return out.slice(HOP, HOP + n);
+    return out;
+  }
+  async function push(audio, last) {
+    st.nIn += audio.length;
+    let x = new Float32Array(st.carry.length + audio.length);
+    x.set(st.carry); x.set(audio, st.carry.length);
+    if (last) { const pad = new Float32Array(x.length + (HOP - x.length % HOP) % HOP + FFT); pad.set(x); x = pad; }
+    const usable = Math.floor(x.length / HOP) * HOP;
+    st.carry = x.slice(usable);
+    let y = await frames(x.subarray(0, usable));
+    if (st.skip) { const k = Math.min(st.skip, y.length); y = y.subarray(k); st.skip -= k; }
+    if (last) y = y.subarray(0, Math.max(0, st.nIn - st.nOut));
+    st.nOut += y.length;
+    return y.slice();
   }
   self.onmessage = async e => {
     const m = e.data;
     try {
       if (!session) { self.postMessage({ type: 'stage', text: 'Loading the clean-up model…' }); await load(); }
-      const res = await run(m.audio, m.atten);
-      self.postMessage({ type: 'result', audio: res }, [res.buffer]);
+      let y = new Float32Array(0);
+      if (m.type === 'begin') begin(m.atten);
+      else if (m.type === 'push') y = await push(m.audio, false);
+      else if (m.type === 'finish') y = await push(new Float32Array(0), true);
+      self.postMessage({ type: 'out', audio: y }, [y.buffer]);
     } catch (err) {
       self.postMessage({ type: 'error', message: String((err && err.message) || err) });
     }
   };
 }
 const Denoise = {
-  w: null,
-  run(audio, atten, onMsg) {
-    return new Promise((resolve, reject) => {
-      if (!this.w) {
-        const src = "importScripts('" + ORT_URL + "');\n(" + denoiseWorkerMain.toString() + ")(" +
-          JSON.stringify({ url: DENOISE_URL, ortBase: ORT_BASE, cacheName: DENOISE_CACHE }) + ");";
-        this.w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
-      }
-      this.w.onmessage = e => {
-        const m = e.data;
-        if (m.type === 'result') resolve(m.audio);
-        else if (m.type === 'error') { this.stop(); reject(new Error(m.message)); }
-        else onMsg(m);
-      };
-      this.w.onerror = ev => { if (ev && ev.preventDefault) ev.preventDefault(); this.stop(); reject(new Error('The clean-up model could not start.')); };
-      this.w.postMessage({ audio, atten }, [audio.buffer]);
-    });
+  w: null, pending: null, onMsg: null,
+  ensure() {
+    if (this.w) return;
+    const src = "importScripts('" + ORT_URL + "');\n(" + denoiseWorkerMain.toString() + ")(" +
+      JSON.stringify({ url: DENOISE_URL, ortBase: ORT_BASE, cacheName: DENOISE_CACHE }) + ");";
+    this.w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+    this.w.onmessage = e => {
+      const m = e.data, p = this.pending;
+      if (m.type === 'out') { this.pending = null; if (p) p.res(m.audio); }
+      else if (m.type === 'error') { this.pending = null; this.stop(); if (p) p.rej(new Error(m.message)); }
+      else if (this.onMsg) this.onMsg(m);
+    };
+    this.w.onerror = ev => {
+      if (ev && ev.preventDefault) ev.preventDefault();
+      const p = this.pending; this.pending = null; this.stop();
+      if (p) p.rej(new Error('The clean-up model could not start.'));
+    };
   },
-  stop() { if (this.w) this.w.terminate(); this.w = null; }
+  call(msg, transfer) {
+    this.ensure();
+    return new Promise((res, rej) => { this.pending = { res, rej }; this.w.postMessage(msg, transfer || []); });
+  },
+  begin(atten, onMsg) { this.onMsg = onMsg; return this.call({ type: 'begin', atten }); },
+  push(audio) { return this.call({ type: 'push', audio }, [audio.buffer]); },
+  finish() { return this.call({ type: 'finish' }); },
+  stop() {
+    if (this.w) this.w.terminate();
+    this.w = null;
+    const p = this.pending; this.pending = null;
+    if (p) p.rej(new Error('stopped'));
+  }
 };
 
 /* Decode a file at a given sample rate (mono), or resample PCM between rates. */
@@ -1370,13 +1400,319 @@ async function renderAt(buffer, rate) {
   const src = off.createBufferSource(); src.buffer = buffer; src.connect(off.destination); src.start();
   return (await off.startRendering()).getChannelData(0);
 }
-async function resamplePcm(pcm, from, to) {
-  if (from === to) return pcm;
-  const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
-  const b = new OAC(1, 1, from).createBuffer(1, pcm.length, from);
-  b.copyToChannel(pcm, 0);
-  return renderAt(b, to);
+
+/* READER START */
+/* ---------- Reading long audio piece by piece ----------
+   Decoding a whole long recording at once needs gigabytes of memory (a 2-hour MP3 becomes
+   over 1 GB of raw audio), which browsers refuse, phones sooner. For MP3, WAV and
+   MP4 / M4A / MOV the file is instead read and decoded a few minutes at a time and turned
+   straight into mono audio at the rate we need. Other formats are decoded in one go.
+   streamAudio(file, rate, onPiece, onProgress) calls onPiece(Float32Array) in order. */
+const STREAM_MIN_BYTES = 20e6;   // smaller files are decoded in one go, as before
+const PIECE_SEC = 240;           // seconds of audio decoded at a time
+const MP4BOX_URL = 'https://cdn.jsdelivr.net/npm/mp4box@0.5.3/dist/mp4box.all.min.js';
+const MP4BOX_SRI = 'sha384-RyFQqcBUUqiEfdv75igp1ok8+h4+91qRkmfKJKyQZkPUoJql/dyMfnO5BRJAEMQd';
+
+async function sniffFormat(file) {
+  const h = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+  const s = String.fromCharCode.apply(null, h);
+  if (s.slice(0, 4) === 'RIFF' && s.slice(8, 12) === 'WAVE') return 'wav';
+  if (s.slice(4, 8) === 'ftyp') return 'mp4';
+  if (s.slice(0, 3) === 'ID3') return 'mp3';
+  if (h[0] === 0xFF && (h[1] & 0xE0) === 0xE0 && ((h[1] >> 1) & 3) !== 0) return 'mp3';
+  return '';
 }
+
+function OACtor() { return window.OfflineAudioContext || window.webkitOfflineAudioContext; }
+function toMono(buf) {
+  const n = buf.length, ch = buf.numberOfChannels;
+  if (ch === 1) return buf.getChannelData(0).slice();
+  const out = new Float32Array(n);
+  for (let c = 0; c < ch; c++) { const d = buf.getChannelData(c); for (let i = 0; i < n; i++) out[i] += d[i]; }
+  for (let i = 0; i < n; i++) out[i] /= ch;
+  return out;
+}
+async function renderMono(x, from, to) {
+  const OAC = OACtor(), off = new OAC(1, Math.max(1, Math.ceil(x.length * to / from)), to);
+  const b = off.createBuffer(1, x.length, from);
+  if (b.copyToChannel) b.copyToChannel(x, 0); else b.getChannelData(0).set(x);
+  const src = off.createBufferSource(); src.buffer = b; src.connect(off.destination); src.start();
+  return (await off.startRendering()).getChannelData(0);
+}
+/* Resamples a stream of mono pieces. Pieces overlap a little so their edges join cleanly. */
+function makeResampler(from, to) {
+  if (from === to) return { push: async x => x, end: async () => new Float32Array(0) };
+  const TAIL = 4096, GUARD = 2048;
+  let buf = new Float32Array(0), start = 0, outDone = 0;   // buf holds input from index `start`
+  async function emit(last) {
+    if (!buf.length) return new Float32Array(0);
+    const y = await renderMono(buf, from, to), off = Math.round(start * to / from);
+    const endIn = last ? start + buf.length : start + buf.length - GUARD;
+    const upto = last ? off + y.length : Math.floor(endIn * to / from);
+    const piece = y.slice(Math.max(0, outDone - off), Math.max(0, upto - off));
+    outDone = Math.max(outDone, off + Math.max(0, outDone - off) + piece.length);
+    const keep = Math.min(TAIL, buf.length);
+    start += buf.length - keep; buf = buf.slice(buf.length - keep);
+    return piece;
+  }
+  return {
+    async push(x) {
+      const c = new Float32Array(buf.length + x.length); c.set(buf); c.set(x, buf.length); buf = c;
+      return buf.length < TAIL + GUARD * 2 ? new Float32Array(0) : emit(false);
+    },
+    async end() { return emit(true); }
+  };
+}
+
+/* MP3: walk the frame headers, decode a few minutes of whole frames at a time. Each piece
+   after the first also decodes a few frames before it (thrown away) so the decoder is warmed
+   up, and every frame is counted as exactly its own length, so the timing never drifts. */
+const MP3_BR = {
+  '1-1': [0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448],
+  '1-2': [0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384],
+  '1-3': [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320],
+  '2-1': [0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256],
+  '2-2': [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160],
+  '2-3': [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]
+};
+const MP3_SR = { 3: [44100, 48000, 32000], 2: [22050, 24000, 16000], 0: [11025, 12000, 8000] };
+function mp3Frame(b, i) {
+  if (i + 4 > b.length || b[i] !== 0xFF || (b[i + 1] & 0xE0) !== 0xE0) return null;
+  const ver = (b[i + 1] >> 3) & 3, lay = (b[i + 1] >> 1) & 3, bri = b[i + 2] >> 4, sri = (b[i + 2] >> 2) & 3, pad = (b[i + 2] >> 1) & 1;
+  if (ver === 1 || lay === 0 || bri === 0 || bri === 15 || sri === 3) return null;
+  const layer = 4 - lay, v = ver === 3 ? 1 : 2;
+  const br = MP3_BR[v + '-' + layer][bri] * 1000, sr = MP3_SR[ver][sri];
+  let len, spf;
+  if (layer === 1) { len = (Math.floor(12 * br / sr) + pad) * 4; spf = 384; }
+  else if (layer === 2 || v === 1) { len = Math.floor(144 * br / sr) + pad; spf = 1152; }
+  else { len = Math.floor(72 * br / sr) + pad; spf = 576; }
+  return len >= 24 ? { len, spf, sr, ch: ((b[i + 3] >> 6) === 3) ? 1 : 2 } : null;
+}
+async function streamMp3(file, rate, onPiece, onProgress, onDuration) {
+  let pos = 0;
+  const head = new Uint8Array(await file.slice(0, 10).arrayBuffer());
+  if (head[0] === 0x49 && head[1] === 0x44 && head[2] === 0x33)   // ID3v2 tag
+    pos = 10 + ((head[6] & 127) << 21 | (head[7] & 127) << 14 | (head[8] & 127) << 7 | (head[9] & 127)) + ((head[5] & 16) ? 10 : 0);
+  const WARM = 8, MAXB = 16 << 20;
+  let srcRate = 0, rs = null, prev = [], first = true;
+  while (pos < file.size) {
+    const from = prev.length ? prev[0] : pos;
+    const b = new Uint8Array(await file.slice(from, Math.min(file.size, pos + MAXB)).arrayBuffer());
+    let i = pos - from, frames = [], samples = 0;
+    while (i < b.length) {
+      let f = mp3Frame(b, i);
+      if (!f || (i + f.len < b.length && !mp3Frame(b, i + f.len) && i + f.len + 4 <= b.length)) {
+        // lost sync (junk or a tag): look for the next two frames in a row
+        let j = i + 1;
+        for (; j + 4 <= b.length; j++) { const g = mp3Frame(b, j); if (g && (j + g.len + 4 > b.length || mp3Frame(b, j + g.len))) break; }
+        if (j + 4 > b.length) { i = b.length; break; }
+        i = j; f = mp3Frame(b, i);
+      }
+      if (i + f.len > b.length) break;              // frame continues past this read
+      if (!srcRate) srcRate = f.sr;
+      if (f.sr !== srcRate) { i += f.len; continue; }
+      // the first frame of a file is often an index (Xing / Info / VBRI), not audio
+      if (first && frames.length === 0 && samples === 0) {
+        const tag = String.fromCharCode.apply(null, b.subarray(i + 4, Math.min(i + f.len, i + 48)));
+        first = false;
+        if (/Xing|Info|VBRI/.test(tag)) { i += f.len; continue; }
+      }
+      frames.push([i, f.len, f.spf]); samples += f.spf;
+      i += f.len;
+      if (samples >= PIECE_SEC * srcRate) break;
+    }
+    if (!frames.length) break;
+    if (!rs) rs = makeResampler(srcRate, rate);
+    const warm = prev.length;   // warm-up frames sit at the start of this read
+    const startByte = warm ? 0 : frames[0][0], endByte = frames[frames.length - 1][0] + frames[frames.length - 1][1];
+    if (onDuration && !rs.hinted) {
+      rs.hinted = true;
+      const bytes = endByte - frames[0][0];
+      if (bytes > 0) onDuration((file.size - pos) / bytes * samples / srcRate);
+    }
+    const OAC = OACtor(), ctx = new OAC(1, 1, srcRate);
+    let decoded;
+    try {
+      decoded = await new Promise((res, rej) => { const p = ctx.decodeAudioData(b.slice(startByte, endByte).buffer, res, rej); if (p && p.then) p.then(res, rej); });
+    } catch (e) { throw new Error('could not decode part of the MP3'); }
+    let mono = toMono(decoded);
+    if (decoded.sampleRate !== srcRate) mono = await renderMono(mono, decoded.sampleRate, srcRate);
+    // keep exactly `samples` samples after the warm-up frames
+    const warmSamples = warm * frames[0][2];
+    const expected = warmSamples + samples, missing = Math.max(0, expected - mono.length);
+    const skip = Math.max(0, warmSamples - missing);
+    let part = mono.subarray(skip, skip + samples);
+    if (part.length < samples) { const z = new Float32Array(samples); z.set(part); part = z; }
+    await onPiece(await rs.push(part));
+    // the last few frames become the warm-up for the next piece
+    const last = frames.slice(-WARM).map(fr => from + fr[0]);
+    pos = from + endByte;
+    prev = last;
+    if (onProgress) onProgress(Math.min(1, pos / file.size));
+  }
+  if (rs) await onPiece(await rs.end());
+  return srcRate;
+}
+
+/* WAV: read the samples directly, a few minutes at a time. */
+async function streamWav(file, rate, onPiece, onProgress, onDuration) {
+  const h = new DataView(await file.slice(0, Math.min(file.size, 1 << 16)).arrayBuffer());
+  let p = 12, fmt = null, dataAt = -1, dataLen = 0;
+  while (p + 8 <= h.byteLength) {
+    const id = String.fromCharCode(h.getUint8(p), h.getUint8(p + 1), h.getUint8(p + 2), h.getUint8(p + 3)), len = h.getUint32(p + 4, true);
+    if (id === 'fmt ') {
+      let tag = h.getUint16(p + 8, true);
+      if (tag === 0xFFFE && len >= 26) tag = h.getUint16(p + 32, true);
+      fmt = { tag, ch: h.getUint16(p + 10, true), sr: h.getUint32(p + 12, true), bits: h.getUint16(p + 22, true), align: h.getUint16(p + 20, true) };
+    } else if (id === 'data') { dataAt = p + 8; dataLen = (len === 0 || len === 0xFFFFFFFF || dataAt + len > file.size) ? file.size - dataAt : len; break; }
+    p += 8 + len + (len & 1);
+  }
+  if (!fmt || dataAt < 0 || !(fmt.tag === 1 || fmt.tag === 3) || !fmt.ch || !fmt.align) throw new Error('unsupported WAV');
+  const rs = makeResampler(fmt.sr, rate), frameB = fmt.align, step = PIECE_SEC * fmt.sr * frameB;
+  const total = Math.floor(dataLen / frameB) * frameB;
+  if (onDuration) onDuration(total / frameB / fmt.sr);
+  for (let off = 0; off < total; off += step) {
+    const ab = await file.slice(dataAt + off, dataAt + Math.min(total, off + step)).arrayBuffer();
+    const v = new DataView(ab), n = Math.floor(ab.byteLength / frameB), out = new Float32Array(n), bps = fmt.bits >> 3;
+    for (let i = 0; i < n; i++) {
+      let s = 0;
+      for (let c = 0; c < fmt.ch; c++) {
+        const o = i * frameB + c * bps;
+        if (fmt.tag === 3) s += bps === 8 ? v.getFloat64(o, true) : v.getFloat32(o, true);
+        else if (bps === 2) s += v.getInt16(o, true) / 32768;
+        else if (bps === 1) s += (v.getUint8(o) - 128) / 128;
+        else if (bps === 3) s += ((v.getUint8(o) | v.getUint8(o + 1) << 8 | v.getInt8(o + 2) << 16)) / 8388608;
+        else s += v.getInt32(o, true) / 2147483648;
+      }
+      out[i] = s / fmt.ch;
+    }
+    await onPiece(await rs.push(out));
+    if (onProgress) onProgress(Math.min(1, (off + step) / total));
+  }
+  await onPiece(await rs.end());
+  return fmt.sr;
+}
+
+/* MP4 / M4A / MOV (also big phone videos): mp4box.js finds the audio track, the browser's
+   own AAC decoder (WebCodecs) decodes it. Only the audio is read, 4 MB at a time. */
+let mp4boxLoading = null;
+function loadMp4box() {
+  if (window.MP4Box) return Promise.resolve();
+  if (!mp4boxLoading) mp4boxLoading = new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = MP4BOX_URL; s.integrity = MP4BOX_SRI; s.crossOrigin = 'anonymous';
+    s.onload = () => res(); s.onerror = () => { mp4boxLoading = null; rej(new Error('could not load the MP4 reader')); };
+    document.head.appendChild(s);
+  });
+  return mp4boxLoading;
+}
+async function streamMp4(file, rate, onPiece, onProgress, onDuration) {
+  if (!window.AudioDecoder) throw new Error('no WebCodecs');
+  await loadMp4box();
+  const mp4 = MP4Box.createFile();
+  let track = null, failed = null, decoder = null, srcRate = 0, rs = null, durSec = 0, doneSamples = 0;
+  const queue = [], decoded = [];
+  mp4.onError = e => { failed = new Error(String(e)); };
+  mp4.onReady = info => {
+    track = info.audioTracks && info.audioTracks[0];
+    if (!track) { failed = new Error('no audio track'); return; }
+    srcRate = track.audio.sample_rate;
+    durSec = track.duration / track.timescale || info.duration / info.timescale || 0;
+    if (onDuration && durSec) onDuration(durSec);
+    let desc;
+    try {
+      const entry = mp4.getTrackById(track.id).mdia.minf.stbl.stsd.entries[0];
+      const esds = entry.esds || (entry.wave && entry.wave.esds);
+      desc = esds.esd.descs[0].descs[0].data;
+    } catch (e) { /* not AAC in an esds box */ }
+    const cfg = { codec: track.codec, sampleRate: srcRate, numberOfChannels: track.audio.channel_count };
+    if (desc) cfg.description = desc;
+    decoder = new AudioDecoder({ output: d => decoded.push(d), error: e => { failed = e; } });
+    decoder.configure(cfg);
+    mp4.setExtractionOptions(track.id, null, { nbSamples: 500 });
+    mp4.start();
+  };
+  mp4.onSamples = (id, user, samples) => {
+    for (const s of samples) queue.push(new EncodedAudioChunk({ type: 'key', timestamp: Math.round(s.cts * 1e6 / s.timescale), duration: Math.round(s.duration * 1e6 / s.timescale), data: s.data }));
+    mp4.releaseUsedSamples(id, samples[samples.length - 1].number + 1);
+  };
+  let pcmBuf = [], pcmLen = 0;
+  async function drain(force) {
+    while (queue.length) {
+      decoder.decode(queue.shift());
+      if (decoder.decodeQueueSize > 64) await new Promise(r => setTimeout(r, 0));
+    }
+    for (const d of decoded.splice(0)) {
+      const n = d.numberOfFrames, ch = d.numberOfChannels, mono = new Float32Array(n), tmp = new Float32Array(n);
+      for (let c = 0; c < ch; c++) { d.copyTo(tmp, { planeIndex: c, format: 'f32-planar' }); for (let i = 0; i < n; i++) mono[i] += tmp[i]; }
+      if (ch > 1) for (let i = 0; i < n; i++) mono[i] /= ch;
+      d.close();
+      pcmBuf.push(mono); pcmLen += n; doneSamples += n;
+    }
+    if (onProgress && durSec && srcRate) onProgress(Math.min(1, doneSamples / (durSec * srcRate)));
+    if (pcmLen && (force || pcmLen >= 60 * srcRate)) {
+      const all = new Float32Array(pcmLen); let o = 0;
+      for (const x of pcmBuf) { all.set(x, o); o += x.length; }
+      pcmBuf = []; pcmLen = 0;
+      if (!rs) rs = makeResampler(srcRate, rate);
+      await onPiece(await rs.push(all));
+    }
+  }
+  const CH = 4 << 20;
+  let offset = 0, guard = 0;
+  while (offset < file.size && guard++ < 100000) {
+    const ab = await file.slice(offset, Math.min(file.size, offset + CH)).arrayBuffer();
+    ab.fileStart = offset;
+    const next = mp4.appendBuffer(ab, offset + ab.byteLength >= file.size);
+    if (failed) throw failed;
+    if (decoder) await drain(false);
+    if (failed) throw failed;
+    // mp4box says where to read next: it skips over the audio data until it has found the
+    // index (often at the very end of phone recordings), then comes back for the audio
+    const was = offset;
+    offset = typeof next === 'number' ? next : was + ab.byteLength;
+    if (offset === was) offset = was + ab.byteLength;   // never stand still
+  }
+  mp4.flush();
+  if (!decoder) throw failed || new Error('no audio track');
+  await drain(false);
+  await decoder.flush();
+  await drain(true);
+  decoder.close();
+  if (failed) throw failed;
+  if (rs) await onPiece(await rs.end());
+  return srcRate;
+}
+
+/* Read any supported file piece by piece. Returns false if this format can't be streamed. */
+async function streamAudio(file, rate, onPiece, onProgress, onDuration) {
+  const kind = await sniffFormat(file);
+  if (kind === 'mp3') { await streamMp3(file, rate, onPiece, onProgress, onDuration); return true; }
+  if (kind === 'wav') { await streamWav(file, rate, onPiece, onProgress, onDuration); return true; }
+  if (kind === 'mp4' && window.AudioDecoder) { await streamMp4(file, rate, onPiece, onProgress, onDuration); return true; }
+  return false;
+}
+/* Collect a stream into one Float32Array. Once the length is roughly known the array is made
+   once (plus a little room), so a long file never needs two copies in memory. */
+async function readAudioStreamed(file, rate, onProgress) {
+  let out = null, n = 0, parts = [];
+  const place = x => {
+    if (n + x.length > out.length) { const g = new Float32Array(Math.ceil((n + x.length) * 1.1)); g.set(out.subarray(0, n)); out = g; }
+    out.set(x, n); n += x.length;
+  };
+  const ok = await streamAudio(file, rate, async x => {
+    if (!x || !x.length) return;
+    if (out) place(x); else parts.push(x);
+  }, onProgress, sec => {
+    if (out || !(sec > 0)) return;
+    out = new Float32Array(Math.ceil(sec * rate * 1.03) + rate);
+    for (const p of parts.splice(0)) place(p);
+  });
+  if (!ok) return null;
+  if (!out) { out = new Float32Array(parts.reduce((t, p) => t + p.length, 0)); for (const p of parts) { out.set(p, n); n += p.length; } }
+  return n === out.length ? out : out.subarray(0, n);
+}
+/* READER END */
 
 /* ---------- Audio ---------- */
 async function decodeAudio(file) {
@@ -1401,6 +1737,23 @@ async function decodeAudio(file) {
     } catch (e) { /* try the next rate */ }
   }
   throw new Error('resample failed');
+}
+
+/* Big files are read piece by piece (see READER); small ones in one go. Each way falls back
+   to the other if it fails. */
+async function readFileAudio(file, onProgress) {
+  const streamed = async () => {
+    const pcm = await readAudioStreamed(file, TARGET_SR, onProgress);
+    return pcm && pcm.length ? { pcm, sr: TARGET_SR } : null;
+  };
+  if (file.size >= STREAM_MIN_BYTES) {
+    try { const r = await streamed(); if (r) return r; } catch (e) { console.warn('Reading in pieces failed:', e); }
+  }
+  try { return await decodeAudio(file); }
+  catch (e) {
+    if (file.size < STREAM_MIN_BYTES) { const r = await streamed().catch(() => null); if (r) return r; }
+    throw e;
+  }
 }
 
 /* SPELL START */
@@ -2136,14 +2489,17 @@ async function handleFile(file, fromRecording) {
   el.fileInfo.hidden = false;
   el.fileName.textContent = file.name;
   el.fileDur.textContent = '';
-  el.fileSub.textContent = 'Reading the audio…' + (file.size > 150e6 ? ' Large files take a while.' : '');
+  el.fileSub.textContent = 'Reading the audio…';
   el.saveRec.hidden = !fromRecording;
   if (!fromRecording) el.fileBase.value = file.name.replace(/\.[^.]+$/, '') || 'khmer-subtitles';
   el.wave.hidden = true; el.waveEmpty.hidden = false;
   el.waveEmpty.textContent = 'Reading the audio…';
   setStatus('');
   try {
-    const { pcm, sr } = await decodeAudio(file);
+    const { pcm, sr } = await readFileAudio(file, f => {
+      if (state.file !== file) return;
+      el.fileSub.textContent = el.waveEmpty.textContent = 'Reading the audio… ' + Math.round(f * 100) + '%';
+    });
     if (state.file !== file) return; // a newer file replaced this one
     state.pcm = pcm; state.sr = sr; state.duration = pcm.length / sr;
     el.fileDur.textContent = fmtShort(state.duration);
@@ -2156,7 +2512,9 @@ async function handleFile(file, fromRecording) {
     if (state.file !== file) return;
     el.fileSub.textContent = '';
     el.waveEmpty.textContent = 'No waveform: the audio could not be read.';
-    setStatus('This browser could not read the audio in “' + file.name + '”. Convert it to MP3 or WAV and try again.', 'err');
+    setStatus('This browser could not read the audio in “' + file.name + '”. ' + (file.size >= STREAM_MIN_BYTES
+      ? 'Long recordings work best as MP3, M4A, MP4 or WAV in Chrome or Edge – convert it to MP3 and try again.'
+      : 'Convert it to MP3 or WAV and try again.'), 'err');
   }
 }
 el.fileInput.addEventListener('change', () => { const f = el.fileInput.files[0]; el.fileInput.value = ''; handleFile(f); });
@@ -2186,7 +2544,7 @@ el.sampleNoisyBtn.addEventListener('click', () => loadFromUrl('samples/khmer-sam
 /* ---------- Clean up the voice ---------- */
 function resetClean() {
   Denoise.stop();
-  state.cleanPcm = null; state.clean48 = null; state.srcPcm = null; state.cleaning = false;
+  state.cleanPcm = null; state.srcPcm = null; state.cleaning = false;
   if (state.cleanUrl) URL.revokeObjectURL(state.cleanUrl);
   state.cleanUrl = '';
   el.cleanAudio.removeAttribute('src');
@@ -2198,37 +2556,71 @@ function cleanStatus(msg, kind) { el.cleanStatus.textContent = msg || ''; el.cle
 el.cleanBtn.addEventListener('click', async () => {
   if (state.cleaning) { resetClean(); cleanStatus('Stopped.'); el.cleanBox.hidden = !state.pcm; return; }
   if (!state.file || !state.pcm) return;
-  const file = state.file, atten = +el.cleanStrength.value;
+  const file = state.file, atten = +el.cleanStrength.value, dur = state.duration;
+  const alive = () => state.file === file && state.cleaning;
   state.cleaning = true; el.cleanBtn.textContent = 'Stop';
   el.cleanProg.hidden = false; el.cleanResult.hidden = true;
   const bar = el.cleanProg.firstElementChild;
   el.cleanProg.classList.add('indeterminate'); bar.style.width = '';
   cleanStatus('Reading the audio at full quality…');
   const t0 = Date.now();
+  // The audio goes through the model 10 seconds at a time while the file is still being read,
+  // so even long recordings never sit in memory at full quality. Results are kept as a 16 kHz
+  // copy for transcribing and as 16-bit WAV pieces for listening and download.
+  const clean16 = new Float32Array(state.pcm.length), rs16 = makeResampler(48000, state.sr);
+  let n16 = 0, n48 = 0, wav = [], blobs = [], wavBytes = 0;
+  const keep16 = y => { const k = Math.min(y.length, clean16.length - n16); if (k > 0) clean16.set(y.subarray(0, k), n16); n16 += Math.max(0, k); };
+  const keepOut = async y => {
+    if (!y.length) return;
+    const pcm = new Int16Array(y.length);
+    for (let i = 0; i < y.length; i++) { const x = Math.max(-1, Math.min(1, y[i])); pcm[i] = x < 0 ? x * 0x8000 : x * 0x7FFF; }
+    wav.push(pcm); wavBytes += pcm.byteLength; n48 += y.length;
+    if (wavBytes > 32e6) { blobs.push(new Blob(wav)); wav = []; wavBytes = 0; }   // let the browser hold it
+    keep16(await rs16.push(y));
+    if (dur > 0) {
+      el.cleanProg.classList.remove('indeterminate');
+      bar.style.width = Math.min(100, Math.round(n48 / 48000 / dur * 100)) + '%';
+      const sec = n48 / 48000, speed = sec / Math.max(1, (Date.now() - t0) / 1000);
+      cleanStatus('Cleaning… ' + fmtShort(sec) + ' of ' + fmtShort(dur) +
+        (sec > 20 && speed > 0 ? ' – about ' + fmtShort(Math.max(0, (dur - sec) / speed)) + ' left' : ''));
+    }
+  };
+  const feed = async x => {
+    for (let i = 0; i < x.length; i += 480000) {
+      if (!alive()) throw new Error('stopped');
+      await keepOut(await Denoise.push(x.slice(i, i + 480000)));
+    }
+  };
   try {
-    const pcm48 = await decodeAt(await file.arrayBuffer(), 48000);
-    if (state.file !== file || !state.cleaning) return;
-    const dur = pcm48.length / 48000;
-    const out = await Denoise.run(new Float32Array(pcm48), atten, m => {
-      if (m.type === 'stage') cleanStatus(m.text);
-      else if (m.type === 'progress') {
-        el.cleanProg.classList.remove('indeterminate');
-        bar.style.width = Math.round(m.done / m.total * 100) + '%';
-        cleanStatus('Cleaning… ' + fmtShort(m.done / m.total * dur) + ' of ' + fmtShort(dur));
-      }
-    });
-    if (state.file !== file || !state.cleaning) return;
-    state.clean48 = out;
-    state.cleanPcm = await resamplePcm(out, 48000, state.sr);
+    await Denoise.begin(atten, m => { if (m.type === 'stage') cleanStatus(m.text); });
+    let ok = false;
+    try { ok = await streamAudio(file, 48000, feed); }
+    catch (e) { if (!alive() || n48) throw e; }
+    if (!ok) {
+      if (n48) throw new Error('reading stopped part-way');
+      await Denoise.begin(atten, m => { if (m.type === 'stage') cleanStatus(m.text); });
+      await feed(await decodeAt(await file.arrayBuffer(), 48000));
+    }
+    if (!alive()) return;
+    await keepOut(await Denoise.finish());
+    keep16(await rs16.end());
+    if (!alive()) return;
+    state.cleanPcm = clean16;
+    blobs.push(new Blob(wav)); wav = [];
+    const head = new ArrayBuffer(44), v = new DataView(head);
+    const w = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+    w(0, 'RIFF'); v.setUint32(4, 36 + n48 * 2, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true);
+    v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 48000, true); v.setUint32(28, 96000, true);
+    v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n48 * 2, true);
     if (state.cleanUrl) URL.revokeObjectURL(state.cleanUrl);
-    state.cleanUrl = URL.createObjectURL(new Blob([encodeWav(out, 48000)], { type: 'audio/wav' }));
+    state.cleanUrl = URL.createObjectURL(new Blob([head].concat(blobs), { type: 'audio/wav' }));
     el.cleanAudio.src = state.cleanUrl;
     el.cleanResult.hidden = false;
-    cleanStatus('Done in ' + Math.max(1, Math.round((Date.now() - t0) / 1000)) + ' s. Listen below, then download it or transcribe it.', 'done');
+    cleanStatus('Done in ' + fmtShort(Math.max(1, Math.round((Date.now() - t0) / 1000))) + '. Listen below, then download it or transcribe it.', 'done');
   } catch (e) {
-    if (state.file === file) cleanStatus('The clean-up did not work: ' + e.message, 'err');
+    if (alive()) cleanStatus('The clean-up did not work: ' + e.message, 'err');
   } finally {
-    if (state.file === file) {
+    if (state.file === file && state.cleaning) {
       state.cleaning = false; el.cleanBtn.textContent = 'Clean up again'; el.cleanBtn.disabled = false;
       el.cleanProg.hidden = true; el.cleanProg.classList.remove('indeterminate');
     }

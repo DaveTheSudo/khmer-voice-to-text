@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Reader test</title></head>
+<body><button id="go">Run tests</button> <button id="old">Try old whole-file decode on 2h MP3</button>
+<pre id="log">ready</pre>
+<script>
+const ASSETS = 'https://raw.githubusercontent.com/DaveTheSudo/khmer-voice-to-text/test-assets/';
+const L = document.getElementById('log');
+const log = (...a) => { L.textContent += '\n' + a.join(' '); };
+async function setup() {
+  const html = await (await fetch('index.html', { cache: 'no-store' })).text();
+  const code = html.slice(html.indexOf('/* READER START */'), html.indexOf('/* READER END */'));
+  const dec = html.slice(html.indexOf('async function decodeAudio(file)'), html.indexOf('/* Big files are read piece by piece'));
+  (0, eval)(code + '\nconst TARGET_SR = 16000;\n' + dec +
+    '\nwindow.T = { readAudioStreamed, decodeAudio, sniffFormat };');
+}
+async function getFile(name) {
+  const r = await fetch(ASSETS + encodeURIComponent(name));
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return new File([await r.blob()], name);
+}
+function onsets(pcm, sr, period, first, count) {
+  // energy of a 1 kHz tone in 5 ms windows; first window above half the max near each expected time
+  const w = Math.round(sr * 0.005), res = [];
+  const tone = i0 => { let c = 0, s = 0; for (let i = 0; i < w; i++) { const t = 2 * Math.PI * 1000 * i / sr; c += pcm[i0 + i] * Math.cos(t); s += pcm[i0 + i] * Math.sin(t); } return Math.hypot(c, s) / w; };
+  for (let k = 0; k < count; k++) {
+    const exp = first + k * period, a = Math.max(0, Math.round((exp - 0.3) * sr)), b = Math.min(pcm.length - w, Math.round((exp + 0.3) * sr));
+    if (b <= a) break;
+    const e = []; let mx = 0;
+    for (let i = a; i < b; i += w) { const v = tone(i); e.push(v); if (v > mx) mx = v; }
+    const j = e.findIndex(v => v > mx / 2);
+    res.push(+(a / sr + j * w / sr - exp).toFixed(3));
+  }
+  return res;
+}
+function compare(a, b) {
+  const n = Math.min(a.length, b.length);
+  let best = 0, bestLag = 0;
+  const seg = (x, s, len) => x.subarray(s, s + len);
+  // find the lag between the two around the 30 s mark
+  const s0 = 16000 * 30, len = 16000 * 2;
+  for (let lag = -1200; lag <= 1200; lag += 1) {
+    let c = 0; const A = seg(a, s0, len), B = seg(b, s0 + lag, len);
+    for (let i = 0; i < len; i += 4) c += A[i] * B[i];
+    if (c > best) { best = c; bestLag = lag; }
+  }
+  let err = 0, ref = 0, worst = 0, worstAt = 0;
+  for (let i = 16000; i < n - 16000 - Math.abs(bestLag); i++) {
+    const d = a[i] - b[i + bestLag]; err += d * d; ref += a[i] * a[i];
+    if (Math.abs(d) > worst) { worst = Math.abs(d); worstAt = i / 16000; }
+  }
+  return 'lag ' + bestLag + ' samples, difference ' + (10 * Math.log10(err / ref)).toFixed(1) + ' dB, worst ' + worst.toFixed(3) + ' at ' + worstAt.toFixed(1) + 's';
+}
+async function streamTest(name, period, count, compareWhole) {
+  const f = await getFile(name);
+  const t0 = performance.now(); let last = 0;
+  const pcm = await T.readAudioStreamed(f, 16000, p => { last = p; });
+  const dt = (performance.now() - t0) / 1000;
+  log(name, (f.size / 1048576).toFixed(1) + ' MB:', T ? '' : '', 'format', await T.sniffFormat(f), '| streamed', (pcm.length / 16000).toFixed(2) + ' s in', dt.toFixed(1) + ' s, last progress', last.toFixed(2));
+  if (count) { const o = onsets(pcm, 16000, period, 0.5, count); log('  beep offsets (s): first', o.slice(0, 3).join(','), '... last', o.slice(-3).join(','), '| max', Math.max(...o.map(Math.abs)).toFixed(3), 'spread', (Math.max(...o) - Math.min(...o)).toFixed(3)); }
+  if (compareWhole) {
+    const w = await T.decodeAudio(f);
+    log('  whole-file decode', (w.pcm.length / w.sr).toFixed(2) + ' s @' + w.sr, '|', w.sr === 16000 ? compare(w.pcm, pcm) : 'different rate');
+  }
+}
+async function wavTest() {
+  // 10 minutes, 44.1 kHz stereo 16-bit, beeps every 60 s
+  const sr = 44100, sec = 600, n = sr * sec, buf = new ArrayBuffer(44 + n * 4), v = new DataView(buf);
+  const w = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + n * 4, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 2, true);
+  v.setUint32(24, sr, true); v.setUint32(28, sr * 4, true); v.setUint16(32, 4, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 4, true);
+  let seed = 1; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5;
+  for (let i = 0; i < n; i++) {
+    const t = i / sr, ph = (t - 0.5) % 60;
+    const x = 0.1 * rnd() + 0.2 * Math.sin(2 * Math.PI * 220 * t) + (ph >= 0 && ph < 0.15 ? 0.5 * Math.sin(2 * Math.PI * 1000 * t) : 0);
+    v.setInt16(44 + i * 4, x * 32767, true); v.setInt16(46 + i * 4, x * 0.8 * 32767, true);
+  }
+  const f = new File([buf], 'gen.wav', { type: 'audio/wav' });
+  const t0 = performance.now(); const pcm = await T.readAudioStreamed(f, 16000); const dt = (performance.now() - t0) / 1000;
+  log('gen.wav 10 min 44.1k stereo:', (pcm.length / 16000).toFixed(3) + ' s in', dt.toFixed(1) + ' s');
+  const o = onsets(pcm, 16000, 60, 0.5, 10); log('  beep offsets', o.join(','));
+  const whole = await T.decodeAudio(f); log('  whole-file decode', (whole.pcm.length / whole.sr).toFixed(3), 's |', compare(whole.pcm, pcm));
+}
+document.getElementById('go').onclick = async () => {
+  L.textContent = 'running… (AudioDecoder: ' + !!window.AudioDecoder + ')';
+  try {
+    await setup();
+    await wavTest();
+    await streamTest('long-10min.mp3', 60, 10, true);
+    await streamTest('long-10min.m4a', 60, 10, true);
+    await streamTest('video37s.mp4', 0, 0, true);
+    await streamTest('long-120min.mp3', 60, 120, false);
+    await streamTest('long-120min.m4a', 60, 120, false);
+    log('ALL DONE');
+  } catch (e) { log('ERROR', e && e.stack || e); }
+};
+document.getElementById('old').onclick = async () => {
+  try {
+    await setup();
+    const f = await getFile('long-120min.mp3'); log('old whole decode of 2h mp3…');
+    const t0 = performance.now(); const w = await T.decodeAudio(f);
+    log('old decode OK', (w.pcm.length / w.sr).toFixed(1), 's in', ((performance.now() - t0) / 1000).toFixed(1), 's');
+  } catch (e) { log('old decode FAILED:', e && e.message || e); }
+};
+</script></body></html>
