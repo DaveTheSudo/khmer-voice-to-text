@@ -119,7 +119,14 @@ async function openApp(name) {
   await new Promise(r => setTimeout(r, 1500));
   log('handing ' + name + ' (' + (f.size / 1048576).toFixed(1) + ' MB) to the app');
   const t0 = performance.now();
-  await fr.contentWindow.handleFile(f);
+  const d = fr.contentDocument, inp = d.getElementById('fileInput'), dt = new DataTransfer();
+  dt.items.add(f); inp.files = dt.files; inp.dispatchEvent(new Event('change'));
+  const sub = d.getElementById('fileSub') || d.querySelector('[id*=fileSub]');
+  for (let k = 0; k < 600; k++) {
+    await new Promise(r => setTimeout(r, 500));
+    const st = (d.querySelector('.status') || {}).textContent || '';
+    if (/Ready|could not/.test(d.body.innerText.slice(0, 20000)) && !/Reading the audio/.test(d.body.innerText)) break;
+  }
   log('app finished reading in ' + ((performance.now() - t0) / 1000).toFixed(1) + ' s');
 }
 document.getElementById('app').onclick = () => openApp('long-120min.mp3').catch(e => log('ERROR', e));
