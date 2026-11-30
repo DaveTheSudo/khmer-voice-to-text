@@ -11,6 +11,8 @@
   - **Free** (default): the [Krama ASR](https://huggingface.co/Nukthean/krama-asr-khmer-onnx) Khmer speech model runs in your own browser. No key, no sign-up, and the audio never leaves your device. The page finds the pauses in the speech, so each subtitle starts and ends where someone actually speaks.
   - **Gemini**: more accurate, using your own Google Gemini API key. Long files are sent in parts of about 2½ minutes, cut at quiet moments.
 - Edit every cue: play it, set its start or end to the playhead, merge, delete, or add cues by hand.
+- Spelling check: words that aren't in the Khmer dictionary are underlined under each cue, with suggested fixes to click. **Fix obvious spellings** applies only the clear, like-for-like fixes (with Undo), and **it's correct** adds a word to your own dictionary in the browser.
+- Free mode has two settings: **Best** (beam search plus the model's decoder, a little more accurate) and **Fast**.
 - Export `.srt` or `.txt`, or copy the SRT. Options to split long cues into two lines at Khmer word breaks, shift all times, and add a UTF-8 marker for Windows players.
 - Open an existing `.srt` file to keep editing it.
 
@@ -33,5 +35,7 @@ For higher accuracy, choose **Gemini** in step 2 and paste a key from [Google AI
 ## Credits
 
 Free mode uses [Krama ASR](https://huggingface.co/Nukthean/krama-asr-khmer-onnx) by Nukthean (Apache-2.0; about 6% character error on the FLEURS Khmer test, as reported by its author). It runs with [ONNX Runtime Web](https://onnxruntime.ai/docs/tutorials/web/).
+
+The spelling check uses the Khmer word list in `spell/`, built from [khmerlbdict](https://github.com/silnrsi/khmerlbdict) by SIL (MIT, see `spell/LICENSE-khmerlbdict.txt`).
 
 The sample clip in `samples/` comes from [sdab](https://github.com/MetythornPenn/sdab) by Metythorn Penn (Apache-2.0).
