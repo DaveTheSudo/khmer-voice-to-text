@@ -5,6 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Khmer Voice to Text</title>
 <meta name="description" content="Transcribe Khmer speech from audio or video into timed subtitles, edit them, and export an SRT file.">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#2340B8">
+<link rel="icon" type="image/png" href="favicon.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Kantumruy+Pro:wght@400;500;600;700&family=Koulen&display=swap">
@@ -230,6 +234,9 @@ details.more[open] summary { margin-bottom: 10px; }
 .gemini-opts { display: flex; flex-direction: column; gap: 14px; }
 
 /* Progress */
+.offline { margin-top: 10px; display: grid; gap: 8px; justify-items: start; }
+.offline .progress { width: 100%; }
+.offline .hint.ok { color: var(--ok); }
 .progress { height: 6px; border-radius: 3px; background: var(--field); border: 1px solid var(--line); overflow: hidden; }
 .progress span { display: block; height: 100%; width: 0; background: var(--accent); transition: width .4s ease; }
 .progress.indeterminate span { width: 35%; animation: slide 1.4s ease-in-out infinite; }
@@ -410,6 +417,11 @@ footer { color: var(--muted); font-size: 13px; max-width: 70ch; display: flex; f
             <option value="best" selected>Best – checks several guesses (a little slower)</option>
             <option value="fast">Fast</option>
           </select>
+        </div>
+        <div class="offline" id="offlineBox" hidden>
+          <p class="hint" id="offlineText"></p>
+          <button class="btn small" id="offlineBtn" type="button" hidden>Save for offline use</button>
+          <div class="progress" id="offlineProg" hidden><span></span></div>
         </div>
         <div class="gemini-opts" id="geminiOpts" hidden>
         <div class="field">
@@ -604,6 +616,10 @@ const LOCAL_MODEL_BASE = 'https://huggingface.co/Nukthean/krama-asr-khmer-onnx/r
 const LOCAL_CACHE = 'kvt-krama-asr-v1';
 const ORT_BASE = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/';
 const ORT_URL = ORT_BASE + 'ort.min.js';
+// The speech engine itself is kept in Cache Storage like the models, and the workers load it
+// from there (as blob: URLs), so Free mode and voice clean-up also work without internet.
+const ORT_CACHE = 'kvt-ort-1.22.0';
+const ORT_FILES = { js: ORT_URL, mjs: ORT_BASE + 'ort-wasm-simd-threaded.jsep.mjs', wasm: ORT_BASE + 'ort-wasm-simd-threaded.jsep.wasm' };
 // DeepFilterNet3 streaming ONNX (torchDF export), pinned mirror
 const DENOISE_URL = 'https://huggingface.co/kimtos-labs/denoiser-dfn3/resolve/888f33c41851d7168ae31c3637c323b9e2f3c2a4/denoiser_model.onnx';
 const DENOISE_CACHE = 'kvt-dfn3-v1';
@@ -1091,7 +1107,7 @@ function workerMain(CFG) {
     fft = makeFft(NFFT);
     const enc = await cachedBuffer(base + 'encoder.int8.onnx', (loaded, total) => self.postMessage({ type: 'progress', loaded, total }));
     self.postMessage({ type: 'stage', text: enc.cached ? 'Starting the speech model saved in this browser…' : 'Starting the speech model…' });
-    ort.env.wasm.wasmPaths = CFG.ortBase;
+    ort.env.wasm.wasmPaths = CFG.ortPaths || CFG.ortBase;
     const cores = (self.navigator && navigator.hardwareConcurrency) || 2;
     threads = self.crossOriginIsolated ? Math.max(1, Math.min(4, Math.floor(cores / 2))) : 1;
     ort.env.wasm.numThreads = threads;
@@ -1225,19 +1241,32 @@ const Local = {
     if (typeof WebAssembly !== 'object' || typeof Worker !== 'function') {
       return Promise.reject(fatalErr('This browser cannot run the free speech model. Use a recent Chrome, Edge, Firefox or Safari, or switch to Gemini.'));
     }
-    try {
-      const src = "importScripts('" + ORT_URL + "');\n(" + workerMain.toString() + ")(" + JSON.stringify({ base: LOCAL_MODEL_BASE, ortBase: ORT_BASE, cacheName: LOCAL_CACHE }) + ");";
-      this.w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
-    } catch (e) {
-      return Promise.reject(fatalErr('This browser cannot run the free speech model. Use a recent Chrome, Edge, Firefox or Safari, or switch to Gemini.'));
-    }
     this.readyP = new Promise((res, rej) => { this.readyRes = res; this.readyRej = rej; });
-    this.w.onmessage = e => this.msg(e.data);
-    this.w.onerror = e => {
-      if (e && e.preventDefault) e.preventDefault();
-      this.fail(fatalErr('The free speech model could not start. Check your internet connection and reload the page, or switch to Gemini.'));
-    };
-    this.w.postMessage({ type: 'load' });
+    const token = this.readyP;
+    (async () => {
+      let o;
+      try {
+        if (this.onStage) this.onStage('Getting the speech engine…');
+        o = await ortBlobUrls();
+      } catch (e) {
+        this.fail(fatalErr('The speech engine could not be downloaded. Check your internet connection and try again, or switch to Gemini.'));
+        return;
+      }
+      if (this.readyP !== token) return;   // stopped meanwhile
+      try {
+        const src = "importScripts('" + o.js + "');\n(" + workerMain.toString() + ")(" + JSON.stringify({ base: LOCAL_MODEL_BASE, ortBase: ORT_BASE, ortPaths: { mjs: o.mjs, wasm: o.wasm }, cacheName: LOCAL_CACHE }) + ");";
+        this.w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+      } catch (e) {
+        this.fail(fatalErr('This browser cannot run the free speech model. Use a recent Chrome, Edge, Firefox or Safari, or switch to Gemini.'));
+        return;
+      }
+      this.w.onmessage = e => this.msg(e.data);
+      this.w.onerror = e => {
+        if (e && e.preventDefault) e.preventDefault();
+        this.fail(fatalErr('The free speech model could not start. Check your internet connection and reload the page, or switch to Gemini.'));
+      };
+      this.w.postMessage({ type: 'load' });
+    })();
     return this.readyP;
   },
   msg(m) {
@@ -1292,7 +1321,7 @@ function denoiseWorkerMain(CFG) {
       buf = await res.arrayBuffer();
       if (cache) { try { await cache.put(CFG.url, new Response(buf.slice(0))); } catch (e) {} }
     }
-    ort.env.wasm.wasmPaths = CFG.ortBase;
+    ort.env.wasm.wasmPaths = CFG.ortPaths || CFG.ortBase;
     ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.max(1, Math.min(4, ((self.navigator && navigator.hardwareConcurrency) || 2) >> 1)) : 1;
     session = await ort.InferenceSession.create(new Uint8Array(buf), { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
   }
@@ -1354,10 +1383,12 @@ function denoiseWorkerMain(CFG) {
 }
 const Denoise = {
   w: null, pending: null, onMsg: null,
-  ensure() {
+  async ensure() {
     if (this.w) return;
-    const src = "importScripts('" + ORT_URL + "');\n(" + denoiseWorkerMain.toString() + ")(" +
-      JSON.stringify({ url: DENOISE_URL, ortBase: ORT_BASE, cacheName: DENOISE_CACHE }) + ");";
+    const o = await ortBlobUrls();
+    if (this.w) return;
+    const src = "importScripts('" + o.js + "');\n(" + denoiseWorkerMain.toString() + ")(" +
+      JSON.stringify({ url: DENOISE_URL, ortBase: ORT_BASE, ortPaths: { mjs: o.mjs, wasm: o.wasm }, cacheName: DENOISE_CACHE }) + ");";
     this.w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
     this.w.onmessage = e => {
       const m = e.data, p = this.pending;
@@ -1371,8 +1402,8 @@ const Denoise = {
       if (p) p.rej(new Error('The clean-up model could not start.'));
     };
   },
-  call(msg, transfer) {
-    this.ensure();
+  async call(msg, transfer) {
+    await this.ensure();
     return new Promise((res, rej) => { this.pending = { res, rej }; this.w.postMessage(msg, transfer || []); });
   },
   begin(atten, onMsg) { this.onMsg = onMsg; return this.call({ type: 'begin', atten }); },
@@ -1400,6 +1431,55 @@ async function renderAt(buffer, rate) {
   const off = new OAC(1, Math.max(1, Math.ceil(buffer.duration * rate)), rate);
   const src = off.createBufferSource(); src.buffer = buffer; src.connect(off.destination); src.start();
   return (await off.startRendering()).getChannelData(0);
+}
+
+/* ---------- Speech engine and offline use ---------- */
+let ortBlobsP = null;
+async function cacheGet(cacheName, url, onProgress) {
+  let cache = null;
+  try { if (window.caches) cache = await caches.open(cacheName); } catch (e) {}
+  if (cache) { try { const hit = await cache.match(url); if (hit) return hit; } catch (e) {} }
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('HTTP ' + res.status + ' for ' + url.split('/').pop());
+  let body = res;
+  if (onProgress && res.body && res.body.getReader) {
+    const total = +res.headers.get('Content-Length') || 0, reader = res.body.getReader(), parts = [];
+    let got = 0;
+    for (;;) { const { done, value } = await reader.read(); if (done) break; parts.push(value); got += value.length; onProgress(got, total); }
+    body = new Response(new Blob(parts), { headers: { 'Content-Type': res.headers.get('Content-Type') || 'application/octet-stream' } });
+  }
+  if (cache) { try { await cache.put(url, body.clone()); } catch (e) {} }
+  return body;
+}
+/* The speech engine (ONNX Runtime) as blob: URLs, from Cache Storage (downloaded once). */
+function ortBlobUrls() {
+  if (!ortBlobsP) ortBlobsP = (async () => {
+    const out = {}, types = { js: 'text/javascript', mjs: 'text/javascript', wasm: 'application/wasm' };
+    for (const k of ['js', 'mjs', 'wasm']) {
+      const res = await cacheGet(ORT_CACHE, ORT_FILES[k]);
+      out[k] = URL.createObjectURL(new Blob([await res.arrayBuffer()], { type: types[k] }));
+    }
+    return out;
+  })().catch(e => { ortBlobsP = null; throw e; });
+  return ortBlobsP;
+}
+/* Everything Free mode and clean-up need, with the cache each is kept in. */
+function offlineFiles() {
+  return [
+    [ORT_CACHE, ORT_FILES.js], [ORT_CACHE, ORT_FILES.mjs], [ORT_CACHE, ORT_FILES.wasm],
+    [LOCAL_CACHE, LOCAL_MODEL_BASE + 'vocab.json'], [LOCAL_CACHE, LOCAL_MODEL_BASE + 'logmel_params.npz'],
+    [LOCAL_CACHE, LOCAL_MODEL_BASE + 'encoder.int8.onnx'], [LOCAL_CACHE, LOCAL_MODEL_BASE + 'decoder.int8.onnx'],
+    [DENOISE_CACHE, DENOISE_URL]
+  ];
+}
+async function offlineMissing() {
+  const miss = [];
+  for (const [c, u] of offlineFiles()) {
+    let hit = null;
+    try { hit = await (await caches.open(c)).match(u); } catch (e) {}
+    if (!hit) miss.push([c, u]);
+  }
+  return miss;
 }
 
 /* READER START */
@@ -2042,7 +2122,7 @@ const el = {
   cleanProg: $('cleanProg'), cleanStatus: $('cleanStatus'), cleanNote: $('cleanNote'), cleanResult: $('cleanResult'), cleanAudio: $('cleanAudio'),
   cleanDl: $('cleanDl'), useClean: $('useClean'),
   fileInfo: $('fileInfo'), fileName: $('fileName'), fileDur: $('fileDur'), fileSub: $('fileSub'), saveRec: $('saveRec'),
-  localNote: $('localNote'), geminiOpts: $('geminiOpts'), localOpts: $('localOpts'), localAcc: $('localAcc'),
+  localNote: $('localNote'), offlineBox: $('offlineBox'), offlineText: $('offlineText'), offlineBtn: $('offlineBtn'), offlineProg: $('offlineProg'), geminiOpts: $('geminiOpts'), localOpts: $('localOpts'), localAcc: $('localAcc'),
   lang: $('lang'), cueLen: $('cueLen'), context: $('context'), model: $('model'), modelCustom: $('modelCustom'),
   runBtn: $('runBtn'), progress: $('progress'), status: $('status'), runExtra: $('runExtra'), cancelBtn: $('cancelBtn'), retryBtn: $('retryBtn'),
   screen: $('screen'), media: $('media'), screenLabel: $('screenLabel'), subtitle: $('subtitle'),
@@ -2649,6 +2729,7 @@ el.cleanBtn.addEventListener('click', async () => {
     state.cleanUrl = URL.createObjectURL(new Blob([head].concat(blobs), { type: 'audio/wav' }));
     el.cleanAudio.src = state.cleanUrl;
     el.cleanResult.hidden = false;
+    offlineRefresh();
     cleanStatus('Done in ' + fmtShort(Math.max(1, Math.round((Date.now() - t0) / 1000))) + '. Listen below, then download it or transcribe it.', 'done');
   } catch (e) {
     if (alive()) cleanStatus('The clean-up did not work: ' + e.message, 'err');
@@ -2832,6 +2913,7 @@ async function runTranscription(retry) {
   const miss = missingParts(), unit = engine === 'local' ? 'lines' : 'parts';
   el.retryBtn.hidden = miss.length === 0;
   el.runExtra.hidden = miss.length === 0;
+  if (engine === 'local') offlineRefresh();
   if (fatal) setStatus(fatal.message, 'err');
   else if (state.cancelled) setStatus('Stopped. Kept ' + state.cues.length + ' cues so far.' + (miss.length ? ' ' + miss.length + ' ' + unit + ' still to do.' : ''));
   else if (miss.length) setStatus(miss.length + ' of ' + state.chunks.length + ' ' + unit + ' did not finish. ' + lastError, 'err');
@@ -2899,6 +2981,73 @@ renderCues();
 setPlayIcon(false);
 const linkedAudio = new URLSearchParams(location.search).get('audio');
 if (linkedAudio) loadFromUrl(linkedAudio, decodeURIComponent(linkedAudio.split(/[?#]/)[0].split('/').pop() || '') || 'linked-audio');
+
+/* ---------- Offline use ----------
+   sw.js keeps the page, word list and fonts. This part shows whether the models and the speech
+   engine are saved too, and offers to save them all at once. */
+const offline = { busy: false };
+async function offlineRefresh() {
+  if (!('serviceWorker' in navigator) || !window.caches || location.protocol === 'file:') return;
+  el.offlineBox.hidden = false;
+  if (offline.busy) return;
+  let miss;
+  try { miss = await offlineMissing(); } catch (e) { el.offlineBox.hidden = true; return; }
+  const ready = !miss.length, on = navigator.onLine !== false;
+  el.offlineText.className = 'hint' + (ready ? ' ok' : '');
+  if (ready) {
+    el.offlineText.textContent = on
+      ? '✓ Saved for offline use: Free mode and voice clean-up work without internet in this browser. Gemini needs internet.'
+      : '✓ You are offline. Free mode and voice clean-up still work; Gemini needs internet.';
+    el.offlineBtn.hidden = true;
+  } else if (!on) {
+    el.offlineText.textContent = 'You are offline. Free mode needs one online visit to save the speech model first.';
+    el.offlineBtn.hidden = true;
+  } else {
+    el.offlineText.textContent = 'Want to use this without internet? Save the speech model, the clean-up model and the engine once (about 380 MB).';
+    el.offlineBtn.hidden = false;
+  }
+}
+el.offlineBtn.addEventListener('click', async () => {
+  if (offline.busy) return;
+  offline.busy = true;
+  el.offlineBtn.disabled = true;
+  const bar = el.offlineProg.firstElementChild;
+  el.offlineProg.hidden = false; bar.style.width = '0%';
+  try {
+    // ask the browser not to clear this storage when space runs low
+    try { if (navigator.storage && navigator.storage.persist) await navigator.storage.persist(); } catch (e) {}
+    const miss = await offlineMissing(), sizes = { 'encoder.int8.onnx': 335, 'decoder.int8.onnx': 24, 'denoiser_model.onnx': 16, 'ort-wasm-simd-threaded.jsep.wasm': 21 };
+    const weight = u => sizes[u.split('/').pop()] || 1;
+    const total = miss.reduce((t, [, u]) => t + weight(u), 0);
+    let done = 0;
+    for (const [c, u] of miss) {
+      const w = weight(u);
+      await cacheGet(c, u, (got, all) => {
+        const f = all ? Math.min(1, got / all) : 0;
+        bar.style.width = Math.round((done + f * w) / total * 100) + '%';
+        el.offlineText.className = 'hint';
+        el.offlineText.textContent = 'Saving for offline use… ' + Math.round((done + f * w) / total * 100) + '%';
+      });
+      done += w;
+      bar.style.width = Math.round(done / total * 100) + '%';
+    }
+    // make sure the page itself and the word list are saved too
+    try { const reg = await navigator.serviceWorker.ready; if (reg && reg.update) await reg.update(); } catch (e) {}
+  } catch (e) {
+    el.offlineText.className = 'hint';
+    el.offlineText.textContent = 'Saving stopped: ' + e.message + '. Check your internet connection and try again.';
+    offline.busy = false; el.offlineBtn.disabled = false; el.offlineProg.hidden = true;
+    return;
+  }
+  offline.busy = false; el.offlineBtn.disabled = false; el.offlineProg.hidden = true;
+  offlineRefresh();
+});
+window.addEventListener('online', offlineRefresh);
+window.addEventListener('offline', offlineRefresh);
+if ('serviceWorker' in navigator && window.isSecureContext) {
+  navigator.serviceWorker.register('sw.js').catch(e => console.warn('Offline support is not available:', e));
+}
+offlineRefresh();
 
 // Expose pure helpers for testing in the console.
 window.KhmerVTT = { parseTime, fmtSrt, fmtClock, wrapText, buildSrt, parseSrt, planChunks, normalizeChunk, parseResponse, encodeWav, glen, speechSegments, cleanText };

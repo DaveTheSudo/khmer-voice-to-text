@@ -16,6 +16,7 @@
 - Clean up the voice: remove background noise (fans, traffic, wind, hum) on your device with DeepFilterNet3, listen to the result, download it as a .wav for your video editor, or transcribe the cleaned voice instead.
 - Free mode has two settings: **Best** (beam search plus the model's decoder, a little more accurate) and **Fast**.
 - Export `.srt` or `.txt`, or copy the SRT. Options to split long cues into two lines at Khmer word breaks, shift all times, and add a UTF-8 marker for Windows players.
+- Works offline: after one online visit, press **Save for offline use** (about 380 MB, once) and the site opens and transcribes without internet. It can also be installed like an app from Chrome or Edge (Install button in the address bar). Gemini mode always needs internet.
 - Open an existing `.srt` file to keep editing it.
 
 ## How to use
